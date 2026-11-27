@@ -1,4 +1,4 @@
-# @since/client-core
+# @since-sync/client
 
 The Since sync client for React Native and the web. The SDK owns the network
 and, by default, the bookkeeping in your SQLite file: you open the database,
@@ -17,7 +17,7 @@ here with `npm install && npm run build` and depend on it by path.
 import { open } from "@op-engineering/op-sqlite";
 import NetInfo from "@react-native-community/netinfo";
 import { AppState } from "react-native";
-import { SinceClient, ReactNativeConnectivity } from "@since/client-core";
+import { SinceClient, ReactNativeConnectivity } from "@since-sync/client";
 
 const db = open({ name: "app.db" }); // or the handle your ORM already uses
 
@@ -161,7 +161,7 @@ and an `event` function, which receives everything that happens.
 ```ts
 import NetInfo from "@react-native-community/netinfo";
 import { AppState } from "react-native";
-import { SinceClient, ReactNativeConnectivity } from "@since/client-core";
+import { SinceClient, ReactNativeConnectivity } from "@since-sync/client";
 
 const client = new SinceClient({
   baseUrl: "https://sync.example.com",

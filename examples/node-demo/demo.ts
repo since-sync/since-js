@@ -7,7 +7,7 @@
 // plain SQL; the SDK does the rest. SINCE_URL defaults to http://localhost:8080.
 
 import Database from "better-sqlite3";
-import { SinceClient } from "@since/client-core";
+import { SinceClient } from "@since-sync/client";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

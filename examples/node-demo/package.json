@@ -7,7 +7,7 @@
     "check": "tsc -p ."
   },
   "dependencies": {
-    "@since/client-core": "file:../..",
+    "@since-sync/client": "file:../..",
     "better-sqlite3": "^12.11.1"
   },
   "devDependencies": {
