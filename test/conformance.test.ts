@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { compare, readFixture, replay } from "./runner.js";
 
 // The fixtures, found from the package directory (npm test runs there).
-const dir = join(process.cwd(), "..", "..", "internal", "client", "testdata", "conformance");
+const dir = join(process.cwd(), "conformance", "fixtures");
 
 const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
 

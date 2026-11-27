@@ -1,0 +1,2 @@
+Fixtures recorded from the Go client core in github.com/since-sync/since at f9d49e4.
+Re-record there with SINCE_UPDATE_FIXTURES=1 and copy the files here; a change is a visible commit.

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { compare, readFixture, replay } from "./runner.js";
 import { seeded } from "./sqlite-host.js";
 
-const dir = join(process.cwd(), "..", "..", "internal", "client", "testdata", "conformance");
+const dir = join(process.cwd(), "conformance", "fixtures");
 const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
 
 for (const f of files) {

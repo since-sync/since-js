@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports: ["5432:5432"]
+    env:
+      SERVER_REF: main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Build the server at the pinned ref
+        run: |
+          git clone --depth 1 --branch "$SERVER_REF" https://github.com/since-sync/since /tmp/since-src
+          cd /tmp/since-src && CGO_ENABLED=1 go build -o /tmp/since ./cmd/since
+      - name: Turn on logical replication
+        run: |
+          docker exec "$(docker ps -q --filter ancestor=postgres:16)" bash -c "echo 'wal_level = logical' >> /var/lib/postgresql/data/postgresql.conf"
+          docker restart "$(docker ps -q --filter ancestor=postgres:16)"
+          for i in $(seq 1 30); do pg_isready -h localhost -U postgres && break; sleep 1; done
+      - run: npm ci
+      - run: SINCE_BIN=/tmp/since PGPASSWORD=postgres npm run e2e
