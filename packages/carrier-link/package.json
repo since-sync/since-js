@@ -1,0 +1,14 @@
+{
+  "name": "@since-sync/carrier-link",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "description": "Local links for Since peer carrying: finds nearby devices and moves bytes for the core client.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test build-test/packages/carrier-link/test/*.test.js"
+  },
+  "peerDependencies": { "@since-sync/client": "*" }
+}

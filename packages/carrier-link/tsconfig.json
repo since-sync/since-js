@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "rootDir": "../..", "outDir": "dist", "types": ["node"], "lib": ["es2022", "dom"], "target": "es2022", "module": "nodenext", "moduleResolution": "nodenext" },
+  "include": ["src", "../../src/link.ts"]
+}
