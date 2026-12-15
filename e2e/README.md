@@ -43,6 +43,15 @@ integers; 14 device restart mid first sync; 15 purge horizon; 16 a 3,000 row
 first sync with the server restarted half way; 17 purge again after server
 restarts. Every step ends in an exact comparison of device rows with database rows.
 
+## Known per-database rules
+
+The steps assert these documented behaviours rather than fail on them.
+
+- **MongoDB nested numbers.** int32 and int64 are one wire type, so numbers inside a document or array that a device writes come back as int64; step 12 compares a device copy of those by value. Values that only travelled from the server to the device are compared byte for byte.
+- **SQL Server money.** A `money` value arrives in the database's own form with four decimals (`1234.5600`), not as Postgres prints it (`$1,234.56`).
+- **Whole doubles on the device.** The server writes a whole `double` as `5`, the same as an integer, so the device stores it as INTEGER; the text reads back the same.
+- **Integers beyond 2^53.** They are stored exactly as SQLite INTEGER (up to 64 bits). Read them with `safeIntegers()` on better-sqlite3, or `CAST(col AS TEXT)` on expo-sqlite and op-sqlite, which return JavaScript numbers.
+
 ## All three databases with Docker
 
 Needs Docker, Node, and a checkout of the server repository (`SINCE_SRC`,

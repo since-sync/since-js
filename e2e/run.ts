@@ -732,13 +732,18 @@ async function main(): Promise<void> {
     const canonBefore = await kit.canon(ex);
     const b2 = await db.position();
     await syncOnce(host);
-    const diff = (a: Record<string, string | null>, b: Record<string, string | null>, label: string): void => {
-      for (const n of names) if (a[n] !== b[n]) bad.push(`${label} ${n}: database holds ${JSON.stringify(b[n])}, the other row holds ${JSON.stringify(a[n])}`);
+    // MongoDB: numbers inside a document or array that a device writes are stored as int64
+    // (client guide, "Wire forms by type": "int32 and int64 are one wire type ... the server
+    // writes a new number as int64"), so a device copy is compared by value, with $numberInt read as $numberLong.
+    const byValue = (x: string | null): string | null => (kind === "mongodb" && x !== null ? x.replace(/\$numberInt/g, "$numberLong") : x);
+    const diff = (a: Record<string, string | null>, b: Record<string, string | null>, label: string, loose = false): void => {
+      const f = loose ? byValue : (x: string | null): string | null => x;
+      for (const n of names) if (f(a[n]) !== f(b[n])) bad.push(`${label} ${n}: database holds ${JSON.stringify(b[n])}, the other row holds ${JSON.stringify(a[n])}`);
     };
     const [cEx, cEx2, cNu, cNu2] = [await kit.canon(ex), await kit.canon(ex2), await kit.canon(nu), await kit.canon(nu2)];
     diff(canonBefore, cEx, "a whole-row push of the edited row changed");
-    diff(cEx, cEx2, "a device copy of the extreme row is stored differently:");
-    diff(cNu, cNu2, "a device copy of the null row is stored differently:");
+    diff(cEx, cEx2, "a device copy of the extreme row is stored differently:", true);
+    diff(cNu, cNu2, "a device copy of the null row is stored differently:", true);
     if (!String(cEx["label"]).includes("edited on device")) bad.push("the label edit did not reach the database: " + cEx["label"]);
     await db.waitFeed(b2, 2);
     await syncOnce(host);
