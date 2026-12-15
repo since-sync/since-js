@@ -19,7 +19,8 @@ export class SqliteDevice {
 
   constructor(
     readonly file: string = join(mkdtempSync(join(tmpdir(), "since-e2e-sqlite-")), "app.db"),
-    private readonly tokenFn: () => string,
+    public tokenFn: () => string,
+    readonly keyCol: string = "id",
   ) {
     this.db = new Database(file);
     this.db.pragma("journal_mode = WAL");
@@ -28,7 +29,7 @@ export class SqliteDevice {
   // The same file opened again, as after an app restart.
   restarted(): SqliteDevice {
     this.db.close();
-    return new SqliteDevice(this.file, this.tokenFn);
+    return new SqliteDevice(this.file, this.tokenFn, this.keyCol);
   }
 
   // A client attached to the open handle. apply and settle are wrapped only
@@ -63,22 +64,33 @@ export class SqliteDevice {
     return { cursor: String(s.cursor), staged: String(s.staged), stagedCount: Number(s.staged_count), resyncing: Number(s.resyncing) === 1 };
   }
 
-  // The synced rows as the app reads them, with their versions. done is
-  // read back as a boolean, as the push sends it.
+  // The synced rows of tasks as the app reads them, with their versions.
   get rows(): Map<string, Stored> {
+    return this.rowsOf("tasks");
+  }
+
+  // The synced rows of one table as the app reads them, with their versions.
+  // done is read back as a boolean, as the push sends it.
+  rowsOf(table: string): Map<string, Stored> {
     const m = new Map<string, Stored>();
-    const has = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'tasks'").get();
+    const has = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(table);
     if (!has) return m;
     const rows = this.db
-      .prepare(`SELECT t.*, v.version AS since_v FROM tasks t LEFT JOIN since_versions v ON v.tbl = 'tasks' AND v.key = json_object('id', t.id)`)
-      .all() as Record<string, unknown>[];
+      .prepare(`SELECT t.*, v.version AS since_v FROM "${table}" t LEFT JOIN since_versions v ON v.tbl = ? AND v.key = json_object(?, t."${this.keyCol}")`)
+      .all(table, this.keyCol) as Record<string, unknown>[];
     for (const r of rows) {
       const version = String(r["since_v"] ?? "");
       delete r["since_v"];
-      r["done"] = Number(r["done"]) !== 0;
-      m.set(String(r["id"]), { row: r as Row, version });
+      if ("done" in r) r["done"] = Number(r["done"]) !== 0;
+      m.set(String(r[this.keyCol]), { row: r as Row, version });
     }
     return m;
+  }
+
+  // The rows the server refused or answered with its own, as the app reads them.
+  rejected(): Record<string, unknown>[] {
+    const has = this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'since_rejected'").get();
+    return has ? (this.db.prepare("SELECT * FROM since_rejected").all() as Record<string, unknown>[]) : [];
   }
 
   get outbox(): { length: number } {
@@ -87,15 +99,17 @@ export class SqliteDevice {
   }
 
   // A local edit with plain SQL; the triggers record it for the next push.
-  edit(_table: string, id: string, values: Row): void {
+  edit(table: string, id: string, values: Row): void {
     const cols = Object.keys(values);
     const vals = cols.map((c) => {
       const v = values[c];
       return typeof v === "boolean" ? (v ? 1 : 0) : (v as string | number | null);
     });
-    const set = cols.filter((c) => c !== "id").map((c) => `"${c}" = excluded."${c}"`);
+    const set = cols.filter((c) => c !== this.keyCol).map((c) => `"${c}" = excluded."${c}"`);
     this.db
-      .prepare(`INSERT INTO tasks (${cols.map((c) => `"${c}"`).join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ON CONFLICT (id) DO UPDATE SET ${set.join(", ")}`)
+      .prepare(
+        `INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ON CONFLICT ("${this.keyCol}") DO UPDATE SET ${set.join(", ")}`,
+      )
       .run(...vals);
     void id;
   }

@@ -10,12 +10,16 @@
     "check": "tsc --noEmit",
     "build": "tsc",
     "test": "tsc -p tsconfig.test.json && node --test build-test/test/*.test.js",
-    "e2e": "tsc -p e2e/tsconfig.json && node build-test/e2e/run.js"
+    "e2e": "tsc -p e2e/tsconfig.json && node build-test/e2e/run.js",
+    "e2e:all": "bash e2e/all.sh"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^22.10.2",
     "better-sqlite3": "^12.11.1",
+    "mongodb": "^7.10.0",
+    "mssql": "^12.8.4",
     "typescript": "5.7.3"
   },
   "repository": {

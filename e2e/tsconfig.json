@@ -2,7 +2,8 @@
   "extends": "../tsconfig.test.json",
   "compilerOptions": {
     "rootDir": "..",
+    "skipLibCheck": true,
     "outDir": "../build-test"
   },
-  "include": ["../src", "./*.ts"]
+  "include": ["../src", "./*.ts", "./db/*.ts"]
 }
