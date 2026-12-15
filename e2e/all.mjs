@@ -305,6 +305,6 @@ if (ENV.E2E_DOWN === "1") {
   compose(["down", "-v"], { stdio: "ignore" });
   say("removed the containers and their data (E2E_DOWN=1)");
 } else {
-  say("the containers are still running; remove them and their data with: docker compose -p ${PROJECT} -f e2e/compose.yaml down -v");
+  say(`the containers are still running; remove them and their data with: docker compose -p ${PROJECT} -f e2e/compose.yaml down -v`);
 }
 process.exit(fail ? 1 : 0);
