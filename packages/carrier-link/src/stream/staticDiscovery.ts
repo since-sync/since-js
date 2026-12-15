@@ -1,5 +1,5 @@
 import type { Discovery, DiscoveryEvents, StreamAddress } from "./types.js";
-import { toHex } from "./advert.js";
+import { peerHex } from "../wire/index.js";
 
 interface Entry {
   advert: Uint8Array;
@@ -42,7 +42,7 @@ export class StaticDiscovery implements Discovery {
     if (!entry) return;
     this.entry = null;
     this.registry.entries.delete(entry);
-    const key = toHex(entry.advert.subarray(9, 25));
+    const key = peerHex(entry.advert.subarray(9, 25));
     for (const other of this.registry.entries) other.on.down(key);
   }
 }

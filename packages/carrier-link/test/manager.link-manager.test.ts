@@ -561,3 +561,21 @@ test("manager: a sighting of our own id is ignored", async () => {
   assert.deepEqual(ble.dialed, []);
   await stopClean(manager, clock);
 });
+
+test("manager: a channel that closes before the manager has recorded it is never reported, and the peer is dialed again", async () => {
+  const { manager, clock, rec, ble } = await setup({ quickCloseMs: 1000, backoffStartMs: 1000 }, [["ble", 1]]);
+  ble.found(BIG);
+  await flush();
+  const channel = ble.succeed();
+  // Closed in the same breath: the link reports it as soon as the manager sets its handler.
+  channel.remoteClose();
+  await flush();
+  assert.equal(rec.channels.length, 0, "the core must not be told about a channel that is already dead");
+  assert.equal(rec.open.size, 0);
+  await clock.advance(1000);
+  assert.deepEqual(ble.dialed, [BIG, BIG], "dialed again after the back-off");
+  ble.succeed();
+  await flush();
+  assert.equal(rec.open.size, 1);
+  await stopClean(manager, clock, rec);
+});

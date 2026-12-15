@@ -1,8 +1,17 @@
 import type { Advert, Channel, Link, LinkEvents, PeerSighting } from "../../../../src/link.js";
-import { ADVERT_LENGTH, encodeAdvert, matchingPeer, sameBytes, toHex } from "./advert.js";
-import { FrameError, FrameReader, encodeFrame } from "./frames.js";
-import { realClock } from "./types.js";
-import type { ByteSocket, Clock, Discovery, StreamAddress, StreamListener, StreamTransport } from "./types.js";
+import { systemClock, type Clock } from "../clock.js";
+import {
+  ADVERT_LENGTH,
+  FRAME_HEADER_LENGTH,
+  FrameError,
+  FrameReader,
+  FrameWriter,
+  decodeAdvert,
+  encodeAdvert,
+  peerHex,
+  tagsEqual,
+} from "../wire/index.js";
+import type { ByteSocket, Discovery, StreamAddress, StreamListener, StreamTransport } from "./types.js";
 
 export interface StreamLinkOptions {
   /** Largest message in either direction. Default 1 MiB. */
@@ -17,6 +26,7 @@ const DEFAULT_HELLO_TIMEOUT_MS = 5000;
 
 /** Everything that exists only while the link is started. */
 interface Run {
+  advert: Advert;
   ownAdvert: Uint8Array;
   ownPeer: string;
   events: LinkEvents;
@@ -39,12 +49,13 @@ class StreamChannel implements Channel {
     readonly link: string,
     private readonly socket: ByteSocket,
     private readonly reader: FrameReader,
-    private readonly maxMessage: number,
+    private readonly writer: FrameWriter,
   ) {}
 
   async send(message: Uint8Array): Promise<void> {
     if (this.closed) throw new Error("channel is closed");
-    const frame = encodeFrame(message, this.maxMessage);
+    // Empty and oversized messages are refused here, before anything is written.
+    const frame = this.writer.frame(message);
     await this.socket.write(frame);
   }
 
@@ -64,23 +75,18 @@ class StreamChannel implements Channel {
     return this.socket.close();
   }
 
-  /** Read every whole frame that is waiting. A bad frame closes the channel. */
-  drain(): void {
+  /** Takes bytes from the socket. A bad frame closes the channel. */
+  feed(bytes: Uint8Array): void {
     if (this.closed || this.failure) return;
     try {
-      for (let frame = this.reader.next(); frame; frame = this.reader.next()) {
+      for (const frame of this.reader.push(bytes)) {
         if (this.messageHandler) this.messageHandler(frame);
         else this.queued.push(frame);
       }
     } catch (e) {
-      this.failure = e instanceof Error ? e : new FrameError(String(e));
+      this.failure = e instanceof Error ? e : new FrameError("too-large", String(e));
       void this.socket.close();
     }
-  }
-
-  feed(bytes: Uint8Array): void {
-    this.reader.push(bytes);
-    this.drain();
   }
 
   socketClosed(error?: Error): void {
@@ -112,15 +118,16 @@ export class StreamLink implements Link {
   ) {
     this.maxMessage = options.maxMessage ?? DEFAULT_MAX_MESSAGE;
     this.helloTimeoutMs = options.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS;
-    this.clock = options.clock ?? realClock;
+    this.clock = options.clock ?? systemClock;
   }
 
   async start(advert: Advert, events: LinkEvents): Promise<void> {
     if (this.run) await this.stop();
     const ownAdvert = encodeAdvert(advert);
     const run: Run = {
+      advert,
       ownAdvert,
-      ownPeer: toHex(ownAdvert.subarray(9, 25)),
+      ownPeer: peerHex(advert.peer),
       events,
       listener: null,
       sockets: new Set(),
@@ -169,7 +176,7 @@ export class StreamLink implements Link {
 
   private sighted(run: Run, peerAdvert: Uint8Array, address: StreamAddress): void {
     if (this.run !== run) return;
-    const peer = matchingPeer(peerAdvert, run.ownAdvert);
+    const peer = matchingPeer(peerAdvert, run.advert);
     if (peer === undefined || peer === run.ownPeer) return;
     run.seen.add(peer);
     run.events.found({ peer, link: this.name, address });
@@ -196,7 +203,9 @@ export class StreamLink implements Link {
   private handshake(run: Run, socket: ByteSocket, expectPeer?: string): Promise<StreamChannel> {
     return new Promise<StreamChannel>((resolve, reject) => {
       // Until the hello is in, the only frame allowed is exactly one advert long.
-      const reader = new FrameReader(ADVERT_LENGTH);
+      // Bytes after the hello belong to the channel's own reader, which allows larger messages.
+      const helloReader = new FrameReader(ADVERT_LENGTH);
+      let helloBytes = 0;
       let settled = false;
       let channel: StreamChannel | null = null;
 
@@ -222,34 +231,57 @@ export class StreamLink implements Link {
           return;
         }
         if (settled) return;
-        reader.push(bytes);
+        const room = FRAME_HEADER_LENGTH + ADVERT_LENGTH - helloBytes;
+        const part = bytes.subarray(0, room);
+        const rest = bytes.subarray(part.length);
+        helloBytes += part.length;
         let hello: Uint8Array | undefined;
         try {
-          hello = reader.next();
+          hello = helloReader.push(part)[0];
         } catch (e) {
           fail(e instanceof Error ? e : new Error(String(e)));
           return;
         }
         if (!hello) return;
         if (hello.length !== ADVERT_LENGTH) return fail(new Error("bad hello length"));
-        const peer = matchingPeer(hello, run.ownAdvert);
+        const peer = matchingPeer(hello, run.advert);
         if (peer === undefined) return fail(new Error("hello does not match our tag"));
         if (peer === run.ownPeer) return fail(new Error("connected to ourselves"));
         if (expectPeer !== undefined && peer !== expectPeer) return fail(new Error("hello is from a different peer"));
-        if (sameBytes(hello, run.ownAdvert)) return fail(new Error("connected to ourselves"));
         settled = true;
         this.clock.clearTimeout(timer);
-        reader.maxFrame = this.maxMessage;
-        channel = new StreamChannel(peer, this.name, socket, reader, this.maxMessage);
+        channel = new StreamChannel(
+          peer,
+          this.name,
+          socket,
+          new FrameReader(this.maxMessage),
+          new FrameWriter(this.maxMessage),
+        );
         resolve(channel);
         // Messages that came in the same read as the hello.
-        channel.drain();
+        if (rest.length > 0) channel.feed(rest);
       });
 
       // Our own hello goes first in our direction.
-      socket.write(encodeFrame(run.ownAdvert, ADVERT_LENGTH)).catch((e: unknown) => {
+      socket.write(helloFrame(run)).catch((e: unknown) => {
         fail(e instanceof Error ? e : new Error(String(e)));
       });
     });
+  }
+}
+
+const helloWriter = new FrameWriter(ADVERT_LENGTH);
+
+function helloFrame(run: Run): Uint8Array {
+  return helloWriter.frame(run.ownAdvert);
+}
+
+/** The peer id (hex) if `bytes` is a readable advert carrying our tag, else undefined. */
+function matchingPeer(bytes: Uint8Array, own: Advert): string | undefined {
+  try {
+    const theirs = decodeAdvert(bytes);
+    return tagsEqual(theirs.tag, own.tag) ? peerHex(theirs.peer) : undefined;
+  } catch {
+    return undefined;
   }
 }

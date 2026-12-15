@@ -19,15 +19,10 @@ export const CHARACTERISTIC_UUIDS: Record<BleCharacteristic, string> = {
   tx: TX_CHAR_UUID,
 };
 
-/** A characteristic value never carries more than this, whatever the MTU. */
-export const MAX_PACKET = 512;
 /** Bytes the ATT layer takes from every packet. */
 export const ATT_OVERHEAD = 3;
 /** The smallest MTU Bluetooth LE allows. */
 export const MIN_MTU = 23;
-
-export const ADVERT_LENGTH = 25;
-export const TAG_LENGTH = 8;
 
 export const DEFAULT_MAX_MESSAGE = 256 * 1024;
 export const DEFAULT_LOST_AFTER_MS = 15_000;

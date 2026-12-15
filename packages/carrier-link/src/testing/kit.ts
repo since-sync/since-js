@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import type { Advert, Channel, Link, LinkEvents, PeerSighting } from "../../../../src/link.js";
 import { matchTag, newAdvert, peerHex } from "../wire/advert.js";
+import { nodeSha256 } from "../wire/sha256-node.js";
 
 export interface LinkPair {
   a: Link;
@@ -124,8 +125,8 @@ function pattern(length: number, salt: number): Uint8Array {
 const randomPeer = (n: number): Uint8Array => new Uint8Array(randomBytes(n));
 
 export function linkTestKit(name: string, makePair: MakeLinkPair): void {
-  const tag = matchTag("kit-app", "kit-server", "kit-db");
-  const otherTag = matchTag("kit-app", "kit-server", "other-db");
+  const tag = matchTag("kit-app", "kit-server", "kit-db", nodeSha256);
+  const otherTag = matchTag("kit-app", "kit-server", "other-db", nodeSha256);
 
   interface Session {
     a: Link;
@@ -220,6 +221,16 @@ export function linkTestKit(name: string, makePair: MakeLinkPair): void {
     for (const m of fromB) assert.deepEqual(await ta.next(), m);
   });
 
+  kitTest("refuses an empty message, and the channel keeps working", async (s) => {
+    const { ta, tb } = await open(s);
+    await assert.rejects(ta.channel.send(new Uint8Array(0)));
+    await ta.channel.send(Uint8Array.of(7));
+    assert.deepEqual(await tb.next(), Uint8Array.of(7));
+    await sleep(QUIET_MS);
+    assert.equal(ta.closeCalls, 0);
+    assert.equal(tb.closeCalls, 0);
+  });
+
   kitTest("carries a message of exactly maxMessage bytes both ways", async (s) => {
     const { ta, tb } = await open(s);
     const size = Math.min(s.a.maxMessage, s.b.maxMessage);
@@ -246,6 +257,54 @@ export function linkTestKit(name: string, makePair: MakeLinkPair): void {
     assert.equal(ta.closeCalls, 1);
     assert.equal(tb.closeCalls, 1);
     await assert.rejects(ta.channel.send(Uint8Array.of(1)));
+  });
+
+  kitTest("a close handler set after the channel has closed is still called, once", async (s) => {
+    // The manager relies on this: it sets its handler when it first sees a channel,
+    // which can be after the channel is already gone. No handlers are set before the close.
+    await s.a.start(s.advA, s.ra.events);
+    await s.b.start(s.advB, s.rb.events);
+    const sighting = await s.ra.signal.wait(() => s.ra.found.find((f) => f.peer === s.hexB), "a to find b");
+    const ca = await s.a.connect(sighting);
+    const cb = await s.rb.signal.wait(() => s.rb.incoming[0], "b to get an incoming channel");
+    await ca.close();
+    await sleep(QUIET_MS * 3);
+    const late = (channel: Channel): { calls: number; signal: Signal } => {
+      const seen = { calls: 0, signal: new Signal() };
+      channel.onClose(() => {
+        seen.calls++;
+        seen.signal.notify();
+      });
+      return seen;
+    };
+    const onA = late(ca);
+    const onB = late(cb);
+    await onA.signal.wait(() => (onA.calls > 0 ? true : undefined), "the closing side's late handler");
+    await onB.signal.wait(() => (onB.calls > 0 ? true : undefined), "the other side's late handler");
+    await sleep(QUIET_MS);
+    assert.equal(onA.calls, 1);
+    assert.equal(onB.calls, 1);
+  });
+
+  kitTest("a close handler set after stop() has closed the channel is still called", async (s) => {
+    await s.a.start(s.advA, s.ra.events);
+    await s.b.start(s.advB, s.rb.events);
+    const sighting = await s.ra.signal.wait(() => s.ra.found.find((f) => f.peer === s.hexB), "a to find b");
+    const ca = await s.a.connect(sighting);
+    const cb = await s.rb.signal.wait(() => s.rb.incoming[0], "b to get an incoming channel");
+    await s.a.stop();
+    await sleep(QUIET_MS * 3);
+    let calls = 0;
+    const signal = new Signal();
+    for (const c of [ca, cb]) {
+      c.onClose(() => {
+        calls++;
+        signal.notify();
+      });
+    }
+    await signal.wait(() => (calls >= 2 ? true : undefined), "both late handlers");
+    await sleep(QUIET_MS);
+    assert.equal(calls, 2);
   });
 
   kitTest("stop() closes channels and ends reporting", async (s) => {

@@ -2,15 +2,13 @@
 // See README.md in this folder for the GATT layout and the flow.
 
 import type { Advert, Channel, Link, LinkEvents, PeerSighting } from "../../../../src/link.js";
-import { decodeAdvert, encodeAdvert, sameBytes, toHex } from "./advert-bytes.js";
-import { Assembler } from "./chunker.js";
+import { systemClock, type Clock } from "../clock.js";
+import { Assembler, MAX_PACKET_SIZE, decodeAdvert, encodeAdvert, peerHex, tagsEqual } from "../wire/index.js";
 import { BleChannel, type PacketPipe } from "./channel.js";
-import { systemClock, type BleClock } from "./clock.js";
 import {
   ATT_OVERHEAD,
   DEFAULT_LOST_AFTER_MS,
   DEFAULT_MAX_MESSAGE,
-  MAX_PACKET,
   MIN_MTU,
   NOT_OURS_MS,
   SERVICE_UUID,
@@ -19,7 +17,7 @@ import type { BleConnection, BleRadio, RadioState, SeenDevice } from "./radio.js
 
 export interface BleLinkOptions {
   radio: BleRadio;
-  clock?: BleClock;
+  clock?: Clock;
   /** No sighting for this long means the peer is lost. Default 15000. */
   lostAfterMs?: number;
   /** Largest message send() accepts. Default 256 KiB. */
@@ -66,8 +64,17 @@ function reasonFor(state: RadioState): string {
   }
 }
 
+/** The advert in these bytes, or undefined when they are not a readable advert. */
+function readAdvert(bytes: Uint8Array): Advert | undefined {
+  try {
+    return decodeAdvert(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 function packetSizeFor(mtu: number): number {
-  return Math.min(MAX_PACKET, Math.max(MIN_MTU, mtu) - ATT_OVERHEAD);
+  return Math.min(MAX_PACKET_SIZE, Math.max(MIN_MTU, mtu) - ATT_OVERHEAD);
 }
 
 export class BleLink implements Link {
@@ -76,7 +83,7 @@ export class BleLink implements Link {
   readonly maxMessage: number;
 
   private readonly radio: BleRadio;
-  private readonly clock: BleClock;
+  private readonly clock: Clock;
   private readonly lostAfterMs: number;
   private readonly notOursMs: number;
   private readonly probeRetryMs: number;
@@ -91,7 +98,7 @@ export class BleLink implements Link {
   private advertBytes = new Uint8Array(0);
   private ownPeer = "";
   private cleanups: Array<() => void> = [];
-  private stopTimer: (() => void) | undefined;
+  private sweepTimer: unknown;
 
   private known = new Map<string, Known>();
   private probing = new Set<string>();
@@ -116,7 +123,7 @@ export class BleLink implements Link {
     this.events = events;
     this.advert = advert;
     this.advertBytes = encodeAdvert(advert);
-    this.ownPeer = toHex(advert.peer);
+    this.ownPeer = peerHex(advert.peer);
     this.lastState = undefined;
     this.cleanups.push(
       this.radio.onStateChange((s) => this.handleState(s)),
@@ -197,8 +204,17 @@ export class BleLink implements Link {
     this.radio.setAdvertValue(this.advertBytes);
     this.radio.startAdvertising(SERVICE_UUID, advert.tag);
     this.radio.startScan(SERVICE_UUID, (d) => this.seen(d));
+    this.scheduleSweep();
+  }
+
+  /** Looks for lost peers on a steady beat: one pending timer at a time. */
+  private scheduleSweep(): void {
     const every = Math.max(100, Math.min(1000, Math.floor(this.lostAfterMs / 3)));
-    this.stopTimer = this.clock.every(every, () => this.sweep());
+    this.sweepTimer = this.clock.setTimeout(() => {
+      this.sweepTimer = undefined;
+      this.sweep();
+      if (this.running) this.scheduleSweep();
+    }, every);
   }
 
   /** Stop everything the radio is doing. Returns the pending channel closes. */
@@ -206,8 +222,8 @@ export class BleLink implements Link {
     const wasRunning = this.running;
     this.running = false;
     this.generation++;
-    this.stopTimer?.();
-    this.stopTimer = undefined;
+    if (this.sweepTimer !== undefined) this.clock.clearTimeout(this.sweepTimer);
+    this.sweepTimer = undefined;
     if (wasRunning) {
       this.radio.stopScan();
       this.radio.stopAdvertising();
@@ -249,7 +265,7 @@ export class BleLink implements Link {
     if (this.probing.has(device.id)) return;
     if (device.serviceData && device.serviceData.length > 0) {
       // The tag is right there: a different one means not ours, no need to connect.
-      if (!sameBytes(device.serviceData, this.advert!.tag)) return;
+      if (!tagsEqual(device.serviceData, this.advert!.tag)) return;
     }
     void this.probe(device);
   }
@@ -266,15 +282,15 @@ export class BleLink implements Link {
         return;
       }
       const now = this.clock.now();
-      const theirs = decodeAdvert(bytes);
-      if (!theirs || !sameBytes(theirs.tag, this.advert!.tag) || toHex(theirs.peer) === this.ownPeer) {
+      const theirs = readAdvert(bytes);
+      if (!theirs || !tagsEqual(theirs.tag, this.advert!.tag) || peerHex(theirs.peer) === this.ownPeer) {
         this.notOurs.set(device.id, now + this.notOursMs);
         conn.disconnect();
         return;
       }
       const entry: Known = {
         radioId: device.id,
-        peer: toHex(theirs.peer),
+        peer: peerHex(theirs.peer),
         lastSeen: now,
         lastReported: now,
         rssi: device.rssi,
@@ -355,10 +371,10 @@ export class BleLink implements Link {
     }
     // Nothing but the central's advert is accepted before we know who it is.
     try {
-      const piece = session.assembler.push(bytes);
+      const piece = session.assembler.read(bytes);
       if (piece.kind === "partial") return;
-      const theirs = piece.kind === "message" ? decodeAdvert(piece.data) : undefined;
-      if (!theirs || !sameBytes(theirs.tag, this.advert!.tag)) {
+      const theirs = piece.kind === "message" ? readAdvert(piece.data) : undefined;
+      if (!theirs || !tagsEqual(theirs.tag, this.advert!.tag)) {
         session.bad = true;
         return;
       }
@@ -367,7 +383,7 @@ export class BleLink implements Link {
         write: (p) => this.radio.notify("tx", centralId, p),
         release: () => undefined,
       };
-      const channel = this.newChannel(toHex(theirs.peer), pipe, session.assembler);
+      const channel = this.newChannel(peerHex(theirs.peer), pipe, session.assembler);
       session.channel = channel;
       this.events?.incoming(channel);
     } catch {

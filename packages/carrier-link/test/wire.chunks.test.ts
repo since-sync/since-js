@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Assembler, ChunkError, Chunker, FLAG_FIRST, FLAG_LAST } from "../src/wire/index.js";
+import { Assembler, ChunkError, Chunker, FLAG_CLOSE, FLAG_ERROR, FLAG_FIRST, FLAG_LAST } from "../src/wire/index.js";
 import { randomBytes, randomInt, rng } from "./wire.helpers.js";
 
 const code = (c: string) => (e: unknown) => e instanceof ChunkError && e.code === c;
@@ -144,4 +144,65 @@ test("wire: chunker rejects bad packet sizes and empty messages", () => {
   assert.doesNotThrow(() => new Chunker(20));
   assert.doesNotThrow(() => new Chunker(512));
   assert.throws(() => new Chunker(20).chunk(new Uint8Array(0)), code("empty"));
+});
+
+test("wire: a close packet says goodbye, with or without an error", () => {
+  const chunker = new Chunker(20);
+  const asm = new Assembler();
+  assert.deepEqual(asm.read(chunker.chunk(Uint8Array.of(1))[0] as Uint8Array), { kind: "message", data: Uint8Array.of(1) });
+  const bye = chunker.close();
+  assert.deepEqual([...bye], [FLAG_CLOSE, 0, 1]);
+  assert.deepEqual(asm.read(bye), { kind: "close", error: false });
+
+  const second = new Chunker(20);
+  const asm2 = new Assembler();
+  const bad = second.close(true);
+  assert.equal(bad[0], FLAG_CLOSE | FLAG_ERROR);
+  assert.deepEqual(asm2.read(bad), { kind: "close", error: true });
+});
+
+test("wire: the close packet uses the next sequence number and counts like any other", () => {
+  const chunker = new Chunker(20);
+  chunker.chunk(new Uint8Array(40)); // 3 packets: 0, 1, 2
+  assert.equal(chunker.close()[2], 3);
+  assert.equal(chunker.chunk(Uint8Array.of(1))[0]?.[2], 4);
+  const wrap = new Chunker(20);
+  for (let i = 0; i < 65535; i++) wrap.chunk(Uint8Array.of(1));
+  const last = wrap.close();
+  assert.equal(((last[1] as number) << 8) | (last[2] as number), 65535);
+  assert.equal(wrap.chunk(Uint8Array.of(1))[0]?.[2], 0);
+});
+
+test("wire: after a close the assembler refuses more, and push() reports it as a closed error", () => {
+  const chunker = new Chunker(20);
+  const asm = new Assembler();
+  assert.throws(() => asm.push(chunker.close()), code("closed"));
+  assert.throws(() => asm.read(chunker.chunk(Uint8Array.of(1))[0] as Uint8Array), ChunkError);
+});
+
+test("wire: a close packet in the middle of a message, with data, or with first or last is an error", () => {
+  const packets = new Chunker(20).chunk(new Uint8Array(60));
+  const mid = new Assembler();
+  mid.read(packets[0] as Uint8Array);
+  // The first packet had sequence 0, so the next one must be 1.
+  const closeNext = Uint8Array.from([FLAG_CLOSE, 0, 1]);
+  assert.throws(() => mid.read(closeNext), code("bad-packet"));
+
+  assert.throws(() => new Assembler().read(Uint8Array.from([FLAG_CLOSE, 0, 0, 9])), code("bad-packet"));
+  assert.throws(() => new Assembler().read(Uint8Array.from([FLAG_CLOSE | FLAG_FIRST, 0, 0])), code("bad-packet"));
+  assert.throws(() => new Assembler().read(Uint8Array.from([FLAG_CLOSE | FLAG_LAST, 0, 0])), code("bad-packet"));
+  // The error bit means nothing without close.
+  assert.throws(() => new Assembler().read(Uint8Array.from([FLAG_ERROR | FLAG_FIRST | FLAG_LAST, 0, 0, 1])), code("bad-packet"));
+});
+
+test("wire: a close packet with a gap in the sequence is an error", () => {
+  const asm = new Assembler();
+  asm.read(new Chunker(20).chunk(Uint8Array.of(1))[0] as Uint8Array); // seq 0
+  assert.throws(() => asm.read(Uint8Array.from([FLAG_CLOSE, 0, 5])), code("bad-sequence"));
+});
+
+test("wire: chunk() can use a different packet size for one message", () => {
+  const chunker = new Chunker(512);
+  assert.deepEqual(chunker.chunk(new Uint8Array(40), 20).map((p) => p.length), [20, 20, 9]);
+  assert.throws(() => chunker.chunk(Uint8Array.of(1), 19), RangeError);
 });

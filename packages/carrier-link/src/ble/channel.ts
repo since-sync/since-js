@@ -3,7 +3,7 @@
 // as peripheral it notifies on `tx`.
 
 import type { Channel } from "../../../../src/link.js";
-import { Assembler, chunkMessage, closePacket, seqNext } from "./chunker.js";
+import { Assembler, Chunker, MIN_PACKET_SIZE } from "../wire/index.js";
 
 export interface PacketPipe {
   /** Most bytes one packet may hold right now (already capped at 512). */
@@ -16,7 +16,8 @@ export interface PacketPipe {
 
 export class BleChannel implements Channel {
   readonly link = "ble";
-  private seqOut = 0;
+  // The packet size is given with every message, because the usable size can change.
+  private readonly chunker = new Chunker(MIN_PACKET_SIZE);
   private tail: Promise<void> = Promise.resolve();
   private closed = false;
   private closeError: Error | undefined;
@@ -45,8 +46,8 @@ export class BleChannel implements Channel {
 
   private async writeMessage(message: Uint8Array): Promise<void> {
     if (this.closed) throw new Error("Channel is closed");
-    const { packets, nextSeq } = chunkMessage(message, this.pipe.packetSize(), this.seqOut);
-    this.seqOut = nextSeq;
+    // Empty messages are refused here (ChunkError "empty"); nothing is sent and the channel stays open.
+    const packets = this.chunker.chunk(message, this.pipe.packetSize());
     for (const p of packets) {
       if (this.closed) throw this.closeError ?? new Error("Channel is closed");
       try {
@@ -82,7 +83,7 @@ export class BleChannel implements Channel {
   deliver(bytes: Uint8Array): void {
     if (this.closed) return;
     try {
-      const piece = this.assembler.push(bytes);
+      const piece = this.assembler.read(bytes);
       if (piece.kind === "message") this.dispatch(piece.data);
       else if (piece.kind === "close") {
         this.finish(piece.error ? new Error("The other side closed the channel after an error") : undefined);
@@ -102,9 +103,7 @@ export class BleChannel implements Channel {
   }
 
   private sayGoodbye(error: boolean): Promise<void> {
-    const packet = closePacket(this.seqOut, error);
-    this.seqOut = seqNext(this.seqOut);
-    return this.pipe.write(packet).catch(() => undefined);
+    return this.pipe.write(this.chunker.close(error)).catch(() => undefined);
   }
 
   private finish(error: Error | undefined): void {

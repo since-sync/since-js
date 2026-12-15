@@ -5,9 +5,8 @@
 //   peer     16 bytes random, new at every start
 
 import type { Advert } from "../../../../src/link.js";
-import { nodeSha256 } from "./sha256-node.js";
 
-/** A SHA-256 function. Node has one built in; React Native passes its own. */
+/** A SHA-256 function. React Native passes its own; on Node use nodeSha256 from the node entry. */
 export type Sha256 = (data: Uint8Array) => Uint8Array;
 
 export const ADVERT_VERSION = 1;
@@ -25,7 +24,7 @@ export type RandomBytes = (length: number) => Uint8Array;
  * "since-carry-v1" 0x00 appId 0x00 serverId 0x00 database (all UTF-8).
  * It is a filter, not a secret: the core's certificate check is the security.
  */
-export function matchTag(appId: string, serverId: string, database: string, sha256: Sha256 = nodeSha256): Uint8Array {
+export function matchTag(appId: string, serverId: string, database: string, sha256: Sha256): Uint8Array {
   const enc = new TextEncoder();
   const parts = [enc.encode(PREFIX), enc.encode(appId), enc.encode(serverId), enc.encode(database)];
   const total = parts.reduce((n, p) => n + p.length, 0) + parts.length - 1;

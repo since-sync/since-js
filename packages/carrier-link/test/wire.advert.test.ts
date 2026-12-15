@@ -5,12 +5,15 @@ import {
   ADVERT_LENGTH,
   decodeAdvert,
   encodeAdvert,
-  matchTag,
+  matchTag as matchTagWith,
   newAdvert,
   peerHex,
   tagsEqual,
 } from "../src/wire/index.js";
+import { nodeSha256 } from "../src/wire/sha256-node.js";
 import type { Sha256 } from "../src/wire/index.js";
+
+const matchTag = (app: string, server: string, db: string, sha: Sha256 = nodeSha256) => matchTagWith(app, server, db, sha);
 
 const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex");
 

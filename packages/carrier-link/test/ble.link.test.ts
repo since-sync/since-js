@@ -206,12 +206,12 @@ for (const [mtu, size] of [
   });
 }
 
-test("ble: an empty message goes through", async () => {
+test("ble: an empty message is refused and the channel stays usable", async () => {
   const { r, a, b, ca, wb } = await connected(23);
-  await ca.send(new Uint8Array(0));
+  await assert.rejects(ca.send(new Uint8Array(0)));
+  await ca.send(Uint8Array.of(5));
   await r.world.settle();
-  assert.equal(wb.messages.length, 1);
-  assert.equal(wb.messages[0]!.length, 0);
+  assert.deepEqual(wb.messages, [Uint8Array.of(5)]);
   await a.link.stop();
   await b.link.stop();
 });

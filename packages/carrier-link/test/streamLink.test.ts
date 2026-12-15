@@ -2,9 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Advert, Channel, LinkEvents, PeerSighting } from "../../../src/link.js";
 import { NodeTcpTransport, StaticDiscovery, StaticRegistry, StreamLink } from "../src/stream/index.js";
-import type { ByteSocket, Clock, StreamAddress } from "../src/stream/index.js";
-import { encodeAdvert } from "../src/stream/advert.js";
-import { encodeFrame } from "../src/stream/frames.js";
+import type { ByteSocket, StreamAddress } from "../src/stream/index.js";
+import type { Clock } from "../src/clock.js";
+import { FrameWriter, encodeAdvert } from "../src/wire/index.js";
+
+/** One length-prefixed frame, built the same way the link builds them. */
+function encodeFrame(payload: Uint8Array, maxSize: number): Uint8Array {
+  return new FrameWriter(maxSize).frame(payload);
+}
 
 function advert(tagByte: number, peerByte: number): Advert {
   return { version: 1, tag: new Uint8Array(8).fill(tagByte), peer: new Uint8Array(16).fill(peerByte) };

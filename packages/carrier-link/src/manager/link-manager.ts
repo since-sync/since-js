@@ -41,7 +41,7 @@ import type {
   LinkSetEvents,
   PeerSighting,
 } from "../../../../src/link.js";
-import { systemClock, type Clock } from "./clock.js";
+import { systemClock, type Clock } from "../clock.js";
 
 export interface LinkManagerOptions {
   /** Time and timers. Defaults to the real clock. */
@@ -450,6 +450,13 @@ class Session {
     this.cancel(st.backoffTimer);
     st.waitTimer = undefined;
     st.backoffTimer = undefined;
+    if (rec.closed) {
+      // The link closed it before we got here (a link calls onClose at once when the handler
+      // is set on a closed channel). The core never saw it, so there is nothing to tell it:
+      // treat it as a short connection that ended.
+      this.released(rec);
+      return;
+    }
     rec.wrapper = new ManagedChannel(rec, (r) => {
       const closing = this.retire(r);
       this.released(r);

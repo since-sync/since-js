@@ -10,7 +10,7 @@ import type {
   LinkSetEvents,
   PeerSighting,
 } from "../../../src/link.js";
-import type { Clock } from "../src/manager/index.js";
+import type { Clock } from "../src/clock.js";
 
 /** Lets every queued promise job and callback run. */
 export function flush(): Promise<void> {
@@ -68,6 +68,7 @@ export class FakeChannel implements Channel {
   closedBy: "local" | "remote" | undefined;
   readonly sent: Uint8Array[] = [];
   private closeHandler: ((error?: Error) => void) | undefined;
+  private notified = false;
 
   constructor(
     readonly peer: string,
@@ -81,8 +82,15 @@ export class FakeChannel implements Channel {
 
   onMessage(): void {}
 
+  private endError: Error | undefined;
+
+  /** Like every real link: a handler set after the close is called at once, with the same error. */
   onClose(handler: (error?: Error) => void): void {
     this.closeHandler = handler;
+    if (this.closed && !this.notified) {
+      this.notified = true;
+      handler(this.endError);
+    }
   }
 
   async close(): Promise<void> {
@@ -98,8 +106,12 @@ export class FakeChannel implements Channel {
     if (this.closed) return;
     this.closed = true;
     this.closedBy = by;
-    const handler = this.closeHandler;
-    queueMicrotask(() => handler?.(error));
+    this.endError = error;
+    queueMicrotask(() => {
+      if (this.notified || !this.closeHandler) return;
+      this.notified = true;
+      this.closeHandler(error);
+    });
   }
 }
 

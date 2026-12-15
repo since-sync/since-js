@@ -6,4 +6,4 @@ Node pieces here, for tests and servers: `NodeTcpTransport`, `StaticDiscovery` (
 
 The phone adapters will use the platform's own DNS-SD behind the `Discovery` interface: Bonjour with peer-to-peer on Apple, NSD or Wi-Fi Aware on Android. The service type is `_since-carry._tcp` and the 25-byte advert goes in a TXT record as a hex value under the key `a=`.
 
-The framing in `frames.ts` is a private minimal copy (4-byte big-endian length). Swap it for `wire/frames.ts` when the packages are put together.
+Framing (4-byte length, no empty messages) and the advert come from `../wire/`; the clock type is `../clock.ts`. The first frame in each direction is the 25-byte advert, and nothing else is accepted until it has been checked.

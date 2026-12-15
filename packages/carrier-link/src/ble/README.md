@@ -21,7 +21,7 @@ The advertisement carries the service UUID and, where the platform allows it, th
 
 1. `start` sets the `advert` value, advertises, and scans, all together.
 2. A device is seen. If its service data holds a tag that differs, it is ignored without connecting. Otherwise the link connects once and reads `advert`. A different tag (or our own peer) means "not ours": disconnect and leave that radio id alone for 10 minutes. A matching tag means `found`, with the peer hex from the advert and the rssi. The probe connection is kept for up to `probeHoldMs` (10 s) so that `connect` can reuse it.
-3. `lost` fires when a peer has not been seen for `lostAfterMs` (15 s). The clock is injected.
+3. `lost` fires when a peer has not been seen for `lostAfterMs` (15 s). The clock is the shared `Clock` from `../clock.ts`, injected so tests can drive it.
 4. `connect(sighting)` (central role) reuses or opens the connection, subscribes to `tx`, and writes its own 25-byte advert as the first message on `rx`. The peripheral side reads that first message, learns the peer, and fires `incoming` with a channel.
 5. Messages are cut into packets of at most `mtu - 3` bytes, never more than 512. `send` resolves when the radio has accepted the last packet.
 
@@ -33,7 +33,7 @@ sequence  2 bytes  big endian, counts every packet in one direction, wraps at 65
 data      the rest
 ```
 
-A gap, a repeated first packet, a packet without a start, or a message over the maximum closes the channel with an error. The close packet exists because a peripheral cannot drop a central on every platform: the side that closes tells the other, and a central then disconnects.
+The packet code is `../wire/chunks.ts`, shared with every link that needs it. Empty messages are refused by `send`. A gap, a repeated first packet, a packet without a start, or a message over the maximum closes the channel with an error. The close packet exists because a peripheral cannot drop a central on every platform: the side that closes tells the other, and a central then disconnects.
 
 ## Failure
 

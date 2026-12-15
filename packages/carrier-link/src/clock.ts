@@ -1,5 +1,5 @@
-// Time and timers, passed in so that tests can run the manager on a fake
-// clock and finish instantly.
+// Time and timers, passed in so that tests can run on a fake clock and
+// finish instantly. Manager, stream and Bluetooth links all use this one type.
 
 export interface Clock {
   /** Milliseconds, only ever compared with other values from the same clock. */

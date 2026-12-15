@@ -3,13 +3,14 @@
 // Reusable by tests of anything built on BleRadio.
 
 import type { BleCharacteristic } from "./constants.js";
-import type { BleClock } from "./clock.js";
+import type { Clock } from "../clock.js";
 import type { BleConnection, BleRadio, RadioState, SeenDevice } from "./radio.js";
 
 /** A clock that only moves when the test says so. */
-export class ManualClock implements BleClock {
+export class ManualClock implements Clock {
   private time: number;
-  private timers = new Set<{ every: number; next: number; fn: () => void }>();
+  private nextId = 0;
+  private timers = new Map<number, { at: number; fn: () => void }>();
 
   constructor(start = 1_000_000) {
     this.time = start;
@@ -19,21 +20,26 @@ export class ManualClock implements BleClock {
     return this.time;
   }
 
-  every(ms: number, fn: () => void): () => void {
-    const timer = { every: ms, next: this.time + ms, fn };
-    this.timers.add(timer);
-    return () => this.timers.delete(timer);
+  setTimeout(fn: () => void, ms: number): unknown {
+    const id = ++this.nextId;
+    this.timers.set(id, { at: this.time + Math.max(0, ms), fn });
+    return id;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.timers.delete(handle as number);
   }
 
   /** Move time forward, running every timer that comes due on the way. */
   advance(ms: number): void {
     const end = this.time + ms;
     for (;;) {
-      let due: { every: number; next: number; fn: () => void } | undefined;
-      for (const t of this.timers) if (t.next <= end && (!due || t.next < due.next)) due = t;
+      let dueId: number | undefined;
+      let due: { at: number; fn: () => void } | undefined;
+      for (const [id, t] of this.timers) if (t.at <= end && (!due || t.at < due.at)) [dueId, due] = [id, t];
       if (!due) break;
-      this.time = due.next;
-      due.next += due.every;
+      this.time = Math.max(this.time, due.at);
+      this.timers.delete(dueId as number);
       due.fn();
     }
     this.time = end;

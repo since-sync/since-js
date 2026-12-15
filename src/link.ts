@@ -31,7 +31,11 @@ export interface PeerSighting {
 export interface Channel {
   readonly peer: string;
   readonly link: string;
-  /** Resolves when the message is handed to the radio or socket. Applies backpressure. */
+  /**
+   * Resolves when the message is handed to the radio or socket. Applies backpressure.
+   * A message must be 1 byte up to the link's maxMessage. An empty message is
+   * refused: send() rejects and the channel stays open. The core never sends one.
+   */
   send(message: Uint8Array): Promise<void>;
   /** One handler at a time; setting it again replaces it. */
   onMessage(handler: (message: Uint8Array) => void): void;

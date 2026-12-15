@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import type { Channel, LinkEvents, PeerSighting } from "../../../src/link.js";
 import { MemoryHub } from "../src/testing/index.js";
 import type { MemoryLink } from "../src/testing/index.js";
-import { matchTag, newAdvert, peerHex } from "../src/wire/index.js";
+import { matchTag as matchTagWith, newAdvert, peerHex } from "../src/wire/index.js";
+import { nodeSha256 } from "../src/wire/sha256-node.js";
+
+const matchTag = (app: string, server: string, db: string) => matchTagWith(app, server, db, nodeSha256);
 
 const tag = matchTag("app", "srv", "db");
 let counter = 0;

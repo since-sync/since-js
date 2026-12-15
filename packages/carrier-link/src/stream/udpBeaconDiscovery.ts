@@ -1,7 +1,7 @@
 import * as dgram from "node:dgram";
-import type { Clock, Discovery, DiscoveryEvents, StreamAddress } from "./types.js";
-import { realClock } from "./types.js";
-import { ADVERT_LENGTH, sameBytes, toHex } from "./advert.js";
+import { systemClock, type Clock } from "../clock.js";
+import { ADVERT_LENGTH, peerHex, tagsEqual } from "../wire/index.js";
+import type { Discovery, DiscoveryEvents, StreamAddress } from "./types.js";
 
 export interface UdpBeaconOptions {
   /** Multicast group to send to and listen on. */
@@ -46,7 +46,7 @@ export class UdpBeaconDiscovery implements Discovery {
     this.intervalMs = options.intervalMs ?? 1000;
     this.missed = options.missed ?? 3;
     this.interfaceAddress = options.interfaceAddress;
-    this.clock = options.clock ?? realClock;
+    this.clock = options.clock ?? systemClock;
   }
 
   async start(advertBytes: Uint8Array, port: number, on: DiscoveryEvents): Promise<void> {
@@ -65,9 +65,9 @@ export class UdpBeaconDiscovery implements Discovery {
     socket.on("message", (msg, rinfo) => {
       if (msg.length !== BEACON_LENGTH) return;
       const advert = new Uint8Array(msg.buffer, msg.byteOffset, ADVERT_LENGTH).slice();
-      if (sameBytes(advert, own)) return;
+      if (tagsEqual(advert, own)) return;
       const theirPort = msg.readUInt16BE(ADVERT_LENGTH);
-      const key = toHex(advert.subarray(9, 25));
+      const key = peerHex(advert.subarray(9, 25));
       const before = peers.get(key);
       peers.set(key, { lastSeen: this.clock.now(), host: rinfo.address, port: theirPort });
       if (!before || before.host !== rinfo.address || before.port !== theirPort) {
