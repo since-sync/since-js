@@ -23,7 +23,8 @@ export interface NetInfoLike {
 
 // The parts of React Native's AppState used here.
 export interface AppStateLike {
-  currentState: string;
+  // React Native types this as possibly null or undefined.
+  currentState: string | null | undefined;
   addEventListener(type: "change", cb: (state: string) => void): { remove(): void };
 }
 
@@ -59,7 +60,7 @@ export class ReactNativeConnectivity implements ConnectivityWatcher {
     }
     // "inactive" is a passing state on iOS (a call, the control centre), so
     // only "background" counts as leaving the foreground.
-    const report = (s: string): void => cb(s !== "background");
+    const report = (s: string | null | undefined): void => cb(s !== "background");
     const sub = this.appState.addEventListener("change", report);
     report(this.appState.currentState);
     return () => sub.remove();

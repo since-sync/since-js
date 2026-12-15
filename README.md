@@ -232,6 +232,10 @@ Options: `autoSync` (default true; false means nothing runs until you call
 `syncOnce()`), `intervalSeconds`, `debounceMillis` (default 2000),
 `syncOnMetered`, `syncOnLowBattery`, `connectivity`, `battery`.
 
+## React Native engine notes
+
+The SDK runs on Hermes (React Native's JavaScript engine) with no polyfills. It uses no `node:` module and no crypto function (random waits use `Math.random`). Where the engine lacks something it falls back: without `CompressionStream` and `DecompressionStream` it sends bodies uncompressed and leaves out `Accept-Encoding`, so the phone's own networking negotiates and decodes; without `TextDecoder` it uses a small UTF-8 decoder; it does not use `URLSearchParams`; and it copes with an `AbortController` that drops the abort reason. Hermes cannot read the source text of JSON numbers, so a number a double cannot hold exactly (a bigint past 2^53, `1.50`) is read as a plain number there.
+
 ## Background work
 
 The SDK registers no background task. To sync in the background, call
@@ -247,5 +251,6 @@ The client is developed here, apart from the server at [github.com/since-sync/si
 - `conformance/fixtures/`: wire recordings from the Go core; `conformance/SOURCE` names the server commit they came from. The tests replay them against this client, so the two stay identical in behaviour. Re-record them in the server repository and copy them here; a changed fixture is a visible commit.
 - `e2e/`: a run against a real server (`SINCE_BIN` points at a built `since` binary; needs Postgres with `wal_level = logical`).
 - `examples/node-demo/`: the smallest working program.
+- `examples/expo-todo/`: a one-screen Expo app that syncs with expo-sqlite.
 
 Versions: a client release states the protocol version it speaks and the server versions it was tested against.

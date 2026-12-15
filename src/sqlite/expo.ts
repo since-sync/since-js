@@ -38,6 +38,15 @@ export interface ExpoDriverOptions {
   addDatabaseChangeListener?: ExpoAddDatabaseChangeListener;
 }
 
+// The same file can be named two ways: the path the app opened (which may
+// start with file://) and the path SQLite reports in a change event, which
+// it resolves through symlinks (on iOS /var is /private/var). Compare them
+// with both differences removed.
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string): string => p.replace(/^file:\/\//, "").replace(/^\/private(?=\/)/, "");
+  return norm(a) === norm(b);
+}
+
 export function isExpoSqlite(h: unknown): h is ExpoSqliteDatabase {
   const d = h as Partial<ExpoSqliteDatabase>;
   return typeof d === "object" && d !== null && typeof d.getAllAsync === "function" && typeof d.withExclusiveTransactionAsync === "function";
@@ -75,7 +84,7 @@ export function expoSqliteDriver(db: ExpoSqliteDatabase, o: ExpoDriverOptions = 
   if (add) {
     driver.watch = (table: string, listener: () => void) => {
       const sub = add((e) => {
-        if (e.tableName === table && e.databaseFilePath === db.databasePath) listener();
+        if (e.tableName === table && samePath(e.databaseFilePath, db.databasePath)) listener();
       });
       return () => sub.remove();
     };

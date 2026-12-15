@@ -7,6 +7,7 @@
 // clock.
 
 import { EventOffline, type Clock, type Host, type Random } from "./host.js";
+import { abortReason } from "./abort.js";
 import { HttpError, TransportError } from "./transport.js";
 
 const NS_PER_MS = 1_000_000;
@@ -102,7 +103,7 @@ export class Backoff {
       await this.clock.sleep(signal, d);
       return;
     }
-    if (signal.aborted) throw signal.reason;
+    if (signal.aborted) throw abortReason(signal);
   }
 
   // succeeded resets the backoff after a successful request.
@@ -157,7 +158,7 @@ export class Backoff {
         err = e;
       }
       refresh = false;
-      if (signal.aborted) throw signal.reason;
+      if (signal.aborted) throw abortReason(signal);
       if (err instanceof HttpError && err.status === 401 && !refreshed) {
         refresh = true;
         refreshed = true;

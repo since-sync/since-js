@@ -9,6 +9,7 @@
 // cycle runs at a time; a trigger during a cycle queues one more. No trigger
 // sends before the core's "not before" time.
 
+import { abortWith } from "./abort.js";
 import { Client } from "./cycle.js";
 import {
   EventApplyFailed,
@@ -323,7 +324,7 @@ export class SinceClient {
     this.intervalTimer = this.debounceTimer = this.notBeforeTimer = undefined;
     for (const off of this.unsubscribe.splice(0)) off();
     this.want = undefined;
-    this.cycleCtl?.abort(new Error("sync client stopped"));
+    if (this.cycleCtl) abortWith(this.cycleCtl, new Error("sync client stopped"));
     // A database the SDK opened is closed once the cycle has let go of it.
     if (this.ownsDriver && this.driver) {
       const d = this.driver;
@@ -359,7 +360,7 @@ export class SinceClient {
     if (!s.online) {
       // A cycle on a dead network would sit in retries; stop it now. It
       // resumes from where it stopped when the network comes back.
-      this.cycleCtl?.abort(new Error("offline"));
+      if (this.cycleCtl) abortWith(this.cycleCtl, new Error("offline"));
       this.clearInterval();
       return;
     }

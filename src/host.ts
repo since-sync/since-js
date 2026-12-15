@@ -3,6 +3,7 @@
 // storage it gets through the Host hooks. This file is the TypeScript form of
 // internal/client/host.go; the two must say the same thing.
 
+import { abortReason } from "./abort.js";
 import type { Recorder } from "./retry.js";
 
 // A column value exactly as it came off the wire. A number whose text a
@@ -419,7 +420,7 @@ export const realClock: Clock = {
   sleep(signal: AbortSignal, ms: number): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       if (signal.aborted) {
-        reject(signal.reason);
+        reject(abortReason(signal));
         return;
       }
       if (ms <= 0) {
@@ -428,7 +429,7 @@ export const realClock: Clock = {
       }
       const onAbort = (): void => {
         clearTimeout(t);
-        reject(signal.reason);
+        reject(abortReason(signal));
       };
       const t = setTimeout(() => {
         signal.removeEventListener("abort", onAbort);

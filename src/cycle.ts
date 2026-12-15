@@ -37,6 +37,7 @@ import {
   type PushStatus,
   type State,
 } from "./host.js";
+import { abortReason } from "./abort.js";
 import { Backoff, CycleEndedError } from "./retry.js";
 import { HttpError, TokenMissingError, Transport, TransportError, encodePush, type PullPage, type PushAnswer } from "./transport.js";
 
@@ -105,9 +106,9 @@ function newRun(signal: AbortSignal): Run {
 
 // Settles when p does, or rejects when signal aborts, whichever comes first.
 function raceAbort(p: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) return Promise.reject(abortReason(signal));
   return new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
+    const onAbort = (): void => reject(abortReason(signal));
     signal.addEventListener("abort", onAbort, { once: true });
     p.then(
       () => {
@@ -123,7 +124,7 @@ function raceAbort(p: Promise<void>, signal: AbortSignal): Promise<void> {
 }
 
 function abortIfNeeded(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason;
+  if (signal.aborted) throw abortReason(signal);
 }
 
 // Client is one sync core. At most one cycle runs at a time.
