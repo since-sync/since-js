@@ -27,6 +27,7 @@ import {
 export interface Stored {
   row: Row;
   version: string;
+  table?: string;
 }
 
 interface OutboxEntry {
@@ -57,7 +58,15 @@ export class DeviceHost implements Host {
   // Every event also goes here.
   sink: (e: SyncEvent) => void = () => {};
 
-  constructor(private readonly tokenFn: () => string) {}
+  constructor(
+    public tokenFn: () => string,
+    private readonly keyCol: string = "id",
+  ) {}
+
+  // The rows of one synced table (the in-memory host holds all tables in one map).
+  rowsOf(table: string): Map<string, Stored> {
+    return new Map([...this.rows].filter(([, s]) => (s.table ?? "tasks") === table));
+  }
 
   async token(): Promise<string> {
     return this.tokenFn();
@@ -68,7 +77,7 @@ export class DeviceHost implements Host {
   }
 
   private isPending(id: string): boolean {
-    return this.outbox.some((o) => o.local.key["id"] === id);
+    return this.outbox.some((o) => o.local.key[this.keyCol] === id);
   }
 
   async apply(_signal: AbortSignal, b: Batch): Promise<Local[]> {
@@ -96,11 +105,11 @@ export class DeviceHost implements Host {
       case KindCommit: {
         const all = b.staged ? [...this.staging, ...b.changes] : b.changes;
         for (const c of all) {
-          const id = c.key["id"];
+          const id = c.key[this.keyCol];
           this.marked.delete(id);
           if (this.isPending(id)) continue;
           if (c.op === "delete") this.rows.delete(id);
-          else this.rows.set(id, { row: c.row ?? {}, version: c.version ?? "" });
+          else this.rows.set(id, { row: c.row ?? {}, version: c.version ?? "", table: c.table });
         }
         this.staging = [];
         this.state.staged = "";
@@ -120,10 +129,10 @@ export class DeviceHost implements Host {
   // Saves a local edit: the row whole, with the version last received.
   edit(table: string, id: string, values: Row): void {
     const prev = this.rows.get(id);
-    this.rows.set(id, { row: values, version: prev?.version ?? "" });
+    this.rows.set(id, { row: values, version: prev?.version ?? "", table });
     this.seq++;
-    const local: Local = { table, key: { id }, values, version: prev?.version ?? "", rev: String(this.seq) };
-    this.outbox = this.outbox.filter((o) => o.local.key["id"] !== id);
+    const local: Local = { table, key: { [this.keyCol]: id }, values, version: prev?.version ?? "", rev: String(this.seq) };
+    this.outbox = this.outbox.filter((o) => o.local.key[this.keyCol] !== id);
     this.outbox.push({ seq: this.seq, local });
   }
 
@@ -137,14 +146,14 @@ export class DeviceHost implements Host {
   async settle(_signal: AbortSignal, outcomes: Outcome[]): Promise<void> {
     for (const o of outcomes) {
       this.settled.push(o);
-      const id = o.sent.key["id"];
-      const at = this.outbox.findIndex((x) => x.local.key["id"] === id && x.local.rev === o.sent.rev);
+      const id = o.sent.key[this.keyCol];
+      const at = this.outbox.findIndex((x) => x.local.key[this.keyCol] === id && x.local.rev === o.sent.rev);
       if (at < 0) continue; // edited again since it was sent: keep the newer edit
       this.outbox.splice(at, 1);
       switch (o.status) {
         case StatusApplied:
         case StatusConflict:
-          if (o.row) this.rows.set(id, { row: o.row, version: o.version });
+          if (o.row) this.rows.set(id, { row: o.row, version: o.version, table: o.sent.table });
           break;
         case StatusGone:
           this.rows.delete(id);
