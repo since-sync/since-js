@@ -96,7 +96,12 @@ ENV.E2E_PG_PORT = String(PORTS.postgres);
 ENV.E2E_MONGO_PORT = String(PORTS.mongo);
 ENV.E2E_MSSQL_PORT = String(PORTS.mssql);
 ENV.MSSQL_PASSWORD = MSSQL_PASSWORD;
-const composeArgs = (...a) => ["compose", "-f", COMPOSE_FILE, ...a];
+// The project name is given here, not left to the compose file: a
+// COMPOSE_PROJECT_NAME set in the shell for something else (the server
+// repository's own Docker tests, say) would otherwise rename these containers
+// and let the other suite's cleanup remove them.
+const PROJECT = process.env.E2E_PROJECT || "since-e2e";
+const composeArgs = (...a) => ["compose", "-p", PROJECT, "-f", COMPOSE_FILE, ...a];
 const compose = (a, opts) => docker(composeArgs(...a), opts);
 
 // ---- the first lines: versions, disk, ports ------------------------------------
@@ -300,6 +305,6 @@ if (ENV.E2E_DOWN === "1") {
   compose(["down", "-v"], { stdio: "ignore" });
   say("removed the containers and their data (E2E_DOWN=1)");
 } else {
-  say("the containers are still running; remove them and their data with: docker compose -f e2e/compose.yaml down -v");
+  say("the containers are still running; remove them and their data with: docker compose -p ${PROJECT} -f e2e/compose.yaml down -v");
 }
 process.exit(fail ? 1 : 0);

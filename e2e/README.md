@@ -118,18 +118,24 @@ all three run together. SQL Server has no arm64 image: the compose file asks
 for `linux/amd64`. On Apple chips turn on "Use Rosetta for x86_64/amd64
 emulation" in Docker Desktop, and allow a few minutes for it to start.
 
-**How long.** Not measured on a Mac. The first run is mostly downloads (the
-images above) and the Go build; after that, expect the three databases to
-take some minutes to become healthy (SQL Server under Rosetta is the slowest)
-and the three suites a few minutes each.
+**How long.** Measured once on an Apple M5 with 8 GB of memory given to
+Docker and the images already pulled: 4 minutes for everything. The server
+built in 15 seconds, the three databases were healthy in 16 seconds, and the
+suites took 78 seconds on PostgreSQL, 60 on MongoDB and 68 on SQL Server. The
+first run is longer: it downloads the images and the Go modules.
+
+**Which server.** The suite builds the server from `SINCE_SRC`. Until the
+server's beta is merged to `main`, that checkout must be on the branch
+`feature/sqlserver`.
 
 **What it leaves behind.** `e2e/.bin/` (the server binary and the three logs,
-ignored by git), three running containers (project `since-e2e`) with their
+ignored by git), three running containers (project `since-e2e`, whatever
+`COMPOSE_PROJECT_NAME` says; `E2E_PROJECT` changes it) with their
 data volumes, the images, and a Docker volume `since-e2e-gomod` (the Go module
 cache). `E2E_DOWN=1` removes the containers and their data at the end. To
 remove everything by hand:
 
-    docker compose -f e2e/compose.yaml down -v
+    docker compose -p since-e2e -f e2e/compose.yaml down -v
     docker volume rm since-e2e-gomod
     rm -rf e2e/.bin
     docker rmi postgres:16 mongo:7 mcr.microsoft.com/mssql/server:2022-latest golang:1.24
