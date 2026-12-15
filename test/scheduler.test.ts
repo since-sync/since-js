@@ -376,3 +376,103 @@ test("syncOnce runs a full cycle and honours the deadline", async () => {
   assert.notEqual(c.lastError, null);
   c.stop();
 });
+
+// ---- token problems ------------------------------------------------------
+
+// A world whose token function gives the next value from a list, then "t".
+class TokenWorld extends World {
+  tokens: unknown[] = [];
+  tokenCalls: boolean[] = [];
+  override async token(_s?: AbortSignal, refresh?: boolean): Promise<string> {
+    this.tokenCalls.push(refresh === true);
+    const next = this.tokens.length > 0 ? this.tokens.shift() : "t";
+    return next as string;
+  }
+}
+
+const unauthorized = (body: unknown): Answer => ({ status: 401, body });
+
+test("an empty token is reported at once and nothing is sent", async () => {
+  for (const bad of ["", "   ", undefined, null, 42]) {
+    const w = new TokenWorld();
+    w.tokens = [bad, bad];
+    const c = w.client({ autoSync: false });
+    await assert.rejects(c.syncOnce(), (e: unknown) => {
+      assert.equal((e as Error).name, "AuthFailedError");
+      assert.match((e as Error).message, /the token function returned nothing/);
+      return true;
+    });
+    assert.deepEqual(w.requests, [], "no request is sent without a token");
+    assert.deepEqual(w.tokenCalls, [false], "no retry and no refresh for an empty token");
+    const ev = w.kinds("auth-failed");
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].code, "no-token");
+    assert.equal(c.lastError?.kind, "auth-failed");
+    c.stop();
+  }
+});
+
+test("a 401 with a body says the server refused the token", async () => {
+  const w = new TokenWorld();
+  w.script.set("/sync/check", [
+    unauthorized({ error: "invalid-token", detail: "token expired" }),
+    unauthorized({ error: "invalid-token", detail: "token expired" }),
+  ]);
+  const c = w.client({ autoSync: false });
+  await assert.rejects(c.syncOnce(), (e: unknown) => {
+    const m = (e as Error).message;
+    assert.equal((e as Error).name, "AuthFailedError");
+    assert.match(m, /the server refused the token/);
+    assert.match(m, /invalid-token/);
+    assert.match(m, /token expired/);
+    assert.match(m, /signing key, issuer, audience and expiry/);
+    return true;
+  });
+  // The core asked for a fresh token once, as the design says.
+  assert.deepEqual(w.tokenCalls.filter((r) => r).length, 1);
+  const ev = w.kinds("auth-failed");
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].code, "invalid-token");
+  assert.equal(ev[0].detail, "token expired");
+  assert.equal(c.lastError?.kind, "auth-failed");
+  c.stop();
+});
+
+test("a 401 without a body still says what to check", async () => {
+  const w = new TokenWorld();
+  const none: Answer = { status: 401, body: "" };
+  w.script.set("/sync/check", [none, none]);
+  const c = w.client({ autoSync: false });
+  await assert.rejects(c.syncOnce(), (e: unknown) => {
+    const m = (e as Error).message;
+    assert.match(m, /the server refused the token \(HTTP 401\)\./);
+    assert.match(m, /signing key, issuer, audience and expiry/);
+    return true;
+  });
+  const ev = w.kinds("auth-failed");
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].code, "");
+  assert.equal(ev[0].detail, "");
+  c.stop();
+});
+
+test("the scheduler keeps its interval after a refused token and recovers on a good one", async () => {
+  const w = new TokenWorld();
+  const refused = unauthorized({ error: "invalid-token", detail: "bad signature" });
+  w.script.set("/sync/check", [refused, refused]);
+  const c = w.client();
+  // The first cycle (at start) is refused twice: the token, then the fresh one.
+  await w.time.advance(0);
+  assert.equal(w.kinds("auth-failed").length, 1, "one auth-failed for the failed cycle");
+  assert.equal(c.lastError?.kind, "auth-failed");
+  const before = w.requests.length;
+  // No spin: nothing more is sent until the next interval.
+  await w.time.advance(5_000);
+  assert.equal(w.requests.length, before);
+  // The next interval uses a token that works.
+  await w.time.advance(6_000);
+  assert.ok(w.requests.length > before, "the next interval tries again");
+  assert.equal(w.kinds("auth-failed").length, 1);
+  assert.equal(c.lastError, null, "a good token clears the error");
+  c.stop();
+});

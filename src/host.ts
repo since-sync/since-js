@@ -245,10 +245,15 @@ export interface GoneEvent {
   outcome: Outcome;
 }
 
-// A refreshed token was refused too.
+// The cycle ended because of the token: a refreshed token was refused too
+// (401), or the token function returned nothing (code "no-token"). code and
+// detail are the server's "error" and "detail" (empty when the answer had
+// none); error is an AuthFailedError whose message says what to check.
 export interface AuthFailedEvent {
   kind: typeof EventAuthFailed;
+  code: string;
   detail: string;
+  error: unknown;
 }
 
 // The server refused the push (403); the cycle went on to pull.

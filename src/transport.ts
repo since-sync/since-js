@@ -47,6 +47,18 @@ export class HttpError extends Error {
   }
 }
 
+// The app's token function returned an empty or non-string value. Nothing was
+// sent. It is final: asking again would give the same nothing, and the cycle
+// reports it as an auth-failed event.
+export class TokenMissingError extends Error {
+  constructor() {
+    super(
+      "the token function returned nothing (an empty or non-string token), so no request was sent; make it return the JWT as a non-empty string",
+    );
+    this.name = "TokenMissingError";
+  }
+}
+
 // A failure with no usable answer: a timeout, a dropped connection or a body
 // that could not be read. The same request may be sent again.
 export class TransportError extends Error {
@@ -235,7 +247,8 @@ export class Transport {
     timeout: number,
     refresh: boolean,
   ): Promise<{ headers: Headers; text: string }> {
-    const tok = await this.token(signal, refresh);
+    const tok: unknown = await this.token(signal, refresh);
+    if (typeof tok !== "string" || tok.trim() === "") throw new TokenMissingError();
     let u = this.base + path;
     if (query && Object.keys(query).length > 0) {
       // Sorted by key, as Go's url.Values.Encode does.
