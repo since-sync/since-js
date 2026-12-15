@@ -6,10 +6,12 @@ construct the client, and read and write your tables with plain SQL. Saving
 pulled rows, noticing your writes, pushing them, conflicts, resync, retries
 and scheduling are the SDK's.
 
-The [client guide](../../docs/client-guide.md) explains how to use it and what to
-expect; [`examples/client`](../../examples/client) is a runnable two-device demo.
-The package is not published to npm yet (`private` in `package.json`): build it
-here with `npm install && npm run build` and depend on it by path.
+The [client guide](https://github.com/since-sync/since/blob/feature/sqlserver/docs/client-guide.md) in the server repository explains how to use it and what to
+expect; [`examples/node-demo`](examples/node-demo) is a runnable two-device demo.
+The package is not published to npm yet (`private` in `package.json`). This
+repository root is the package: build it here with `npm install && npm run build`
+and depend on it by path, for example `npm install /path/to/since-js`. Needs
+Node 22.6 or later.
 
 ## The SQLite path (the default)
 
@@ -138,7 +140,7 @@ them, any hook in `host` overrides the SQLite host's (for example to wrap
 
 1. **Save what the SDK hands you.** Implement `load` (return the stored
    cursor and flags) and `apply` (write a batch of pulled changes and the
-   cursor in one transaction). The [client guide](../../docs/client-guide.md#the-four-storage-rules)
+   cursor in one transaction). The [client guide](https://github.com/since-sync/since/blob/feature/sqlserver/docs/client-guide.md#the-four-storage-rules)
    has the four storage rules and a complete example.
 2. **Hand over what to send.** Implement `pending` (return rows edited
    locally and not yet pushed) and `settle` (record the server's answer for

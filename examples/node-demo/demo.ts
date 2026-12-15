@@ -1,5 +1,7 @@
 // Two devices share a team's tasks through a local Since server.
-// Start the server from docs/getting-started.md, then:
+// Start the server from docs/getting-started.md in the server repository
+// (github.com/since-sync/since), build this repository once (npm install &&
+// npm run build in the root), run npm install in this folder, then:
 //
 //   SINCE_JWT_SECRET=... npm run demo
 //
