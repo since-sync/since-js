@@ -2,14 +2,15 @@
 
 import { randomUUID } from "node:crypto";
 import sql from "mssql";
+import { DEFAULT_HOST, DEFAULT_PORTS, MARKER, guard } from "./guard.js";
 import { lineOfRaw, waitFor, type Db, type RawRow, type Task, type TypedColumn, type TypedKit } from "./db.js";
 
 const NAME = "since_e2e_ts";
 const LOGIN = "since_e2e";
 const LOGIN_PW = "Since!E2e2026pw";
 
-const host = process.env["MSSQL_HOST"] ?? "localhost";
-const port = Number(process.env["MSSQL_PORT"] ?? "1433");
+const host = process.env["MSSQL_HOST"] ?? DEFAULT_HOST;
+const port = Number(process.env["MSSQL_PORT"] ?? DEFAULT_PORTS.sqlserver);
 const user = process.env["MSSQL_USER"] ?? "sa";
 const encrypt = process.env["MSSQL_ENCRYPT"] === "true";
 
@@ -122,6 +123,20 @@ export function sqlserver(): Db {
     newId: () => randomUUID(),
     async createSchema() {
       if (!process.env["MSSQL_PASSWORD"]) throw new Error("set MSSQL_PASSWORD to the password of the SQL Server administrator login (MSSQL_USER, default sa)");
+      await guard({
+        kind: "sqlserver",
+        where: `${host}:${port}`,
+        database: NAME,
+        async readMarker() {
+          const pool = await new sql.ConnectionPool(cfg(MARKER)).connect();
+          try {
+            const r = await pool.request().query("SELECT TOP 1 run_id FROM dbo.marker");
+            return (r.recordset[0]?.run_id as string | undefined) ?? null;
+          } finally {
+            await pool.close();
+          }
+        },
+      });
       master = await new sql.ConnectionPool(cfg("master")).connect();
       await master.request().batch(`
         IF DB_ID('${NAME}') IS NOT NULL BEGIN ALTER DATABASE ${NAME} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${NAME}; END;

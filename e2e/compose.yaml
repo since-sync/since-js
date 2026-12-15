@@ -1,5 +1,9 @@
-# The three databases for the end-to-end run, on the ports the run expects.
-# Start them with `npm run e2e:all` (or `docker compose -f e2e/compose.yaml up -d`).
+# The three databases for the end-to-end run. They are published on the host
+# only at 127.0.0.1, on ports that are not the standard ones, so a database
+# that already runs on the machine is never reached by mistake. Change the
+# ports with E2E_PG_PORT, E2E_MONGO_PORT and E2E_MSSQL_PORT.
+# Start them with `npm run e2e:all`; it also creates the safety markers the
+# suite checks before it drops anything.
 name: since-e2e
 
 services:
@@ -8,26 +12,31 @@ services:
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     environment:
       POSTGRES_PASSWORD: postgres
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:${E2E_PG_PORT:-54331}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres && psql -U postgres -Atc 'show wal_level' | grep -qx logical"]
       interval: 3s
       timeout: 5s
       retries: 40
 
-  # A single-node replica set. The member is named localhost:27017, so the host
-  # (and the server binary running on it) reaches it at the same address.
+  # A single-node replica set. mongod listens on the same port inside the
+  # container as on the host, and the member is named 127.0.0.1:<port>, so the
+  # host (and the server binary running on it) and mongosh inside the container
+  # reach it at the same address. The healthcheck also repairs the member name
+  # if an older container left another one behind.
   mongo:
     image: mongo:7
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
-    ports: ["27017:27017"]
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "${E2E_MONGO_PORT:-27031}"]
+    ports: ["127.0.0.1:${E2E_MONGO_PORT:-27031}:${E2E_MONGO_PORT:-27031}"]
     healthcheck:
       test:
         - CMD
         - mongosh
         - --quiet
+        - --port
+        - "${E2E_MONGO_PORT:-27031}"
         - --eval
-        - "try { if (db.hello().isWritablePrimary) quit(0) } catch (e) {} try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}) } quit(1)"
+        - "var H = '127.0.0.1:${E2E_MONGO_PORT:-27031}'; try { rs.status() } catch (e) { try { rs.initiate({_id: 'rs0', members: [{_id: 0, host: H}]}) } catch (e2) {} quit(1) } try { var c = rs.conf(); if (c.members[0].host !== H) { c.members[0].host = H; c.version = c.version + 1; rs.reconfig(c, {force: true}); quit(1) } if (db.hello().isWritablePrimary) quit(0) } catch (e3) {} quit(1)"
       interval: 3s
       timeout: 10s
       retries: 40
@@ -40,7 +49,7 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "${MSSQL_PASSWORD:-Since!Dev2026pw}"
-    ports: ["1433:1433"]
+    ports: ["127.0.0.1:${E2E_MSSQL_PORT:-14331}:1433"]
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
       interval: 5s

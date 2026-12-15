@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_HOST, DEFAULT_PORTS, MARKER, guard, splitCmd } from "./guard.js";
 import { lineOfRaw, waitFor, type Db, type RawRow, type Task, type TypedColumn, type TypedKit } from "./db.js";
 
 const DB = "since_e2e_ts";
@@ -15,15 +16,15 @@ const todo = join(here, "../../../e2e/todo");
 
 const pgEnv = {
   ...process.env,
-  PGHOST: process.env["PGHOST"] ?? "localhost",
-  PGPORT: process.env["PGPORT"] ?? "5432",
+  PGHOST: process.env["PGHOST"] ?? DEFAULT_HOST,
+  PGPORT: process.env["PGPORT"] ?? DEFAULT_PORTS.postgres,
   PGUSER: process.env["PGUSER"] ?? "postgres",
   PGPASSWORD: process.env["PGPASSWORD"] ?? "postgres",
 };
 
 // E2E_PSQL names the command that runs psql, for a psql that lives in a
 // container, for example "docker compose -f e2e/compose.yaml exec -T postgres psql".
-const PSQL = (process.env["E2E_PSQL"] ?? "psql").split(/\s+/).filter(Boolean);
+const PSQL = splitCmd(process.env["E2E_PSQL"] ?? "psql");
 function psqlRun(args: string[], input?: string): string {
   return execFileSync(PSQL[0], [...PSQL.slice(1), ...args], {
     env: pgEnv,
@@ -41,6 +42,19 @@ function psql(db: string, sql: string, input?: string): string {
     maxBuffer: 256 << 20,
     stdio: ["pipe", "pipe", "inherit"],
   }).trim();
+}
+// The run id in the marker database, or null when there is none.
+function readMarker(): string | null {
+  try {
+    const out = execFileSync(PSQL[0], [...PSQL.slice(1), "-X", "-q", "-At", "-d", MARKER, "-c", "select run_id from marker limit 1"], {
+      env: pgEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
 }
 const q = (sql: string): string => psql(DB, sql);
 const lit = (s: string): string => "'" + s.replace(/'/g, "''") + "'";
@@ -98,6 +112,7 @@ const rawSel = (table: string, where: string): string =>
      to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as updated_at from ${table} ${where}) t`;
 
 export function postgres(): Db {
+  let guarded = false;
   const db: Db = {
     kind: "postgres",
     keyCol: "id",
@@ -105,6 +120,8 @@ export function postgres(): Db {
     role: "since",
     newId: () => randomUUID(),
     async createSchema() {
+      await guard({ kind: "postgres", where: `${pgEnv.PGHOST}:${pgEnv.PGPORT}`, database: DB, readMarker: async () => readMarker() });
+      guarded = true;
       psql("postgres", `select pg_drop_replication_slot('${SLOT}') from pg_replication_slots where slot_name='${SLOT}'`);
       psql("postgres", `drop database if exists ${DB} with (force)`);
       psql("postgres", `create database ${DB}`);
@@ -185,6 +202,7 @@ export function postgres(): Db {
     },
     typed,
     async cleanup() {
+      if (!guarded) return;
       psql("postgres", `select pg_drop_replication_slot('${SLOT}') from pg_replication_slots where slot_name='${SLOT}'`);
     },
   };

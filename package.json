@@ -24,7 +24,7 @@
     "build": "tsc",
     "test": "tsc -p tsconfig.test.json && node --test build-test/test/*.test.js",
     "e2e": "tsc -p e2e/tsconfig.json && node build-test/e2e/run.js",
-    "e2e:all": "bash e2e/all.sh"
+    "e2e:all": "node e2e/all.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

@@ -4,11 +4,12 @@
 
 import { execFileSync } from "node:child_process";
 import { BSON, Binary, Decimal128, Double, Int32, Long, MongoClient, ObjectId, type Db as MDb } from "mongodb";
+import { DEFAULT_HOST, DEFAULT_PORTS, MARKER, guard, splitCmd } from "./guard.js";
 import { lineOfRaw, waitFor, type Db, type RawRow, type Task, type TypedColumn, type TypedKit } from "./db.js";
 
 const NAME = "since_e2e_ts";
-const HOST = process.env["MONGO_HOST"] ?? "127.0.0.1";
-const PORT = process.env["MONGO_PORT"] ?? "27017";
+const HOST = process.env["MONGO_HOST"] ?? DEFAULT_HOST;
+const PORT = process.env["MONGO_PORT"] ?? DEFAULT_PORTS.mongodb;
 const URI = process.env["MONGO_URI"] ?? `mongodb://${HOST}:${PORT}/?replicaSet=${process.env["MONGO_REPLSET"] ?? "rs0"}`;
 
 const taskValidator = {
@@ -111,6 +112,20 @@ export function mongodb(): Db {
     role: "since",
     newId: () => new ObjectId().toHexString(),
     async createSchema() {
+      await guard({
+        kind: "mongodb",
+        where: `${HOST}:${PORT}`,
+        database: NAME,
+        async readMarker() {
+          const probe = await new MongoClient(URI, { serverSelectionTimeoutMS: 8000 }).connect();
+          try {
+            const d = await probe.db(MARKER).collection<{ _id: string; run_id?: string }>("marker").findOne({ _id: "run" });
+            return d?.run_id ?? null;
+          } finally {
+            await probe.close();
+          }
+        },
+      });
       client = await new MongoClient(URI).connect();
       await client.db(NAME).dropDatabase();
       app = client.db(NAME);
@@ -129,7 +144,7 @@ export function mongodb(): Db {
     async applySetup(script) {
       // The script goes in on standard input, so mongosh may live in a container
       // (MONGOSH="docker compose -f e2e/compose.yaml exec -T mongo mongosh").
-      const cmd = (process.env["MONGOSH"] ?? "mongosh").split(/\s+/).filter(Boolean);
+      const cmd = splitCmd(process.env["MONGOSH"] ?? "mongosh");
       execFileSync(cmd[0], [...cmd.slice(1), "--quiet", process.env["MONGOSH_URI"] ?? URI], { input: script, stdio: ["pipe", "ignore", "inherit"] });
     },
     async insert(table, rows: Task[]) {

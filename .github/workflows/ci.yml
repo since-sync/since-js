@@ -71,5 +71,5 @@ jobs:
           for i in $(seq 1 30); do pg_isready -h localhost -U postgres && break; sleep 1; done
       - run: npm ci
         if: steps.gate.outputs.run == 'true'
-      - run: SINCE_BIN=/tmp/since PGPASSWORD=postgres npm run e2e
+      - run: E2E_ALLOW_DROP=1 PGPORT=5432 PGHOST=localhost SINCE_BIN=/tmp/since PGPASSWORD=postgres npm run e2e
         if: steps.gate.outputs.run == 'true'
