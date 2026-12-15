@@ -286,3 +286,92 @@ test("triggers dropped by a migration are put back at the next cycle", async () 
 test("SinceClient without db or sqlite still needs every hook", () => {
   assert.throws(() => new SinceClient({ baseUrl: "http://since.test", host: { token: async () => "t" }, autoSync: false }), /host\.load is missing/);
 });
+
+// ---- storage classes ----------------------------------------------------
+
+const typeOf = (db: Database.Database, col: string, id = "1"): string =>
+  (db.prepare(`SELECT typeof("${col}") AS t FROM items WHERE id = ?`).get(id) as { t: string }).t;
+
+const textOf = (db: Database.Database, col: string, id = "1"): string =>
+  (db.prepare(`SELECT CAST("${col}" AS TEXT) AS t FROM items WHERE id = ?`).get(id) as { t: string }).t;
+
+const WIRE =
+  '{"id":"1","i32":2147483647,"i64":9223372036854775807,"i64min":-9223372036854775808,"past53":9007199254740993,"zero":0,' +
+  '"neg":-5,"ok":true,"no":false,"f":0.1,"whole_f":4949593300000000,"dec":1.50,"huge":123456789012345678901234567890,"exp":1e+25,"s":"x","none":null}';
+
+test("whole numbers and booleans are stored as INTEGER, in full, and read back as they came", async () => {
+  const db = new Database(tempFile());
+  const h = host(db);
+  await commit(h, [{ table: "items", key: { id: "1" }, op: "upsert", version: "h:1", row: parseExact(WIRE) as Record<string, unknown> }]);
+  for (const c of ["i32", "i64", "i64min", "past53", "zero", "neg", "ok", "no", "whole_f"]) assert.equal(typeOf(db, c), "integer", c);
+  // A fraction, or a double with an exponent (a plain number in JavaScript), is REAL.
+  for (const c of ["f", "exp"]) assert.equal(typeOf(db, c), "real", c);
+  // Decimals with a scale and integers past 64 bits stay text, exactly as they arrived.
+  for (const c of ["dec", "huge", "s"]) assert.equal(typeOf(db, c), "text", c);
+  assert.equal(typeOf(db, "none"), "null");
+  assert.equal(textOf(db, "i32"), "2147483647");
+  assert.equal(textOf(db, "i64"), "9223372036854775807");
+  assert.equal(textOf(db, "i64min"), "-9223372036854775808");
+  assert.equal(textOf(db, "past53"), "9007199254740993");
+  assert.equal(textOf(db, "ok"), "1");
+  assert.equal(textOf(db, "no"), "0");
+  // Nothing is lost on the way back: the push of an edited row sends every other value untouched.
+  db.prepare(`UPDATE items SET s = 'y' WHERE id = '1'`).run();
+  const p = await h.pending(signal, "", 500);
+  assert.equal(JSON.stringify(p.rows[0].values), WIRE.replace('"s":"x"', '"s":"y"'));
+});
+
+test("a row pushed back is the same row: the server's answer is stored in the same classes", async () => {
+  const db = new Database(tempFile());
+  const h = host(db);
+  await commit(h, [up("items", "1", { n: 5, big: parseExact("9223372036854775807") })]);
+  db.prepare(`UPDATE items SET n = 6 WHERE id = '1'`).run();
+  assert.equal(typeOf(db, "n"), "integer");
+  const p = await h.pending(signal, "", 500);
+  assert.equal(JSON.stringify(p.rows[0].values), '{"id":"1","n":6,"big":9223372036854775807}');
+});
+
+test("an integer a driver reads as a JavaScript number still goes back with every digit", async () => {
+  const db = new Database(tempFile());
+  const inner = betterSqlite3Driver(db);
+  // A driver in the manner of expo-sqlite and op-sqlite: integers read as numbers.
+  const lossy = { ...inner, query: async (sql: string, params?: (string | number | null)[]) => (await inner.query(sql, params)).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === "bigint" ? Number(v) : v]))) };
+  const h = new SqliteHost(lossy as typeof inner, {});
+  await commit(h, [{ table: "items", key: { id: "1" }, op: "upsert", version: "h:1", row: parseExact('{"id":"1","big":9223372036854775807,"n":3}') as Record<string, unknown> }]);
+  db.prepare(`UPDATE items SET n = 4 WHERE id = '1'`).run();
+  const p = await h.pending(signal, "", 500);
+  assert.equal(JSON.stringify(p.rows[0].values), '{"id":"1","big":9223372036854775807,"n":4}');
+});
+
+test("opening a file written by the earlier version repairs whole numbers stored as REAL, once", async () => {
+  const path = tempFile();
+  const db = new Database(path);
+  const h = host(db);
+  await commit(h, [{ table: "items", key: { id: "1" }, op: "upsert", version: "h:1", row: parseExact('{"id":"1","n":2147483647,"ok":true,"f":0.5,"dec":1.50,"mix":7}') as Record<string, unknown> }, up("items", "2", { n: 8, ok: false, mix: 0.25 })]);
+  // Put the file back as the earlier version left it: REAL, and no version record.
+  db.pragma("recursive_triggers = OFF");
+  db.exec(`UPDATE since_state SET suppress = 1; UPDATE items SET n = CAST(n AS REAL), ok = CAST(ok AS REAL), mix = CAST(mix AS REAL) WHERE typeof(n) = 'integer'; UPDATE items SET mix = CAST(mix AS REAL); UPDATE since_state SET suppress = 0; DELETE FROM since_meta`);
+  assert.equal(typeOf(db, "n"), "real");
+  assert.equal(typeOf(db, "ok"), "real");
+  assert.equal(textOf(db, "n"), "2147483647.0");
+  const changesBefore = logCount(db);
+  const again = host(db);
+  await again.ready;
+  assert.equal(typeOf(db, "n"), "integer");
+  assert.equal(typeOf(db, "ok"), "integer");
+  assert.equal(typeOf(db, "mix"), "integer");
+  assert.equal(typeOf(db, "mix", "2"), "real"); // 0.25 has a fraction
+  assert.equal(typeOf(db, "f"), "real");
+  assert.equal(typeOf(db, "dec"), "text");
+  assert.equal(textOf(db, "n"), "2147483647");
+  assert.equal(textOf(db, "ok"), "1");
+  // The repair is not an edit of the app's.
+  assert.equal(logCount(db), changesBefore);
+  assert.deepEqual(db.prepare("SELECT value FROM since_meta WHERE name = 'schema'").get(), { value: "2" });
+  // A second open changes nothing, even for a REAL the app wrote itself afterwards.
+  db.prepare(`UPDATE items SET f = 2.0 WHERE id = '1'`).run();
+  assert.equal(typeOf(db, "f"), "real");
+  const third = host(db);
+  await third.ready;
+  assert.equal(typeOf(db, "f"), "real");
+});

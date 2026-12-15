@@ -33,6 +33,10 @@ export interface Stored {
 interface OutboxEntry {
   seq: number;
   local: Local;
+  // The row as last received, from before the first edit not yet settled
+  // (undefined for a row the server never acknowledged). A refused edit
+  // puts it back.
+  base: Row | undefined;
 }
 
 export interface Snapshot {
@@ -129,11 +133,13 @@ export class DeviceHost implements Host {
   // Saves a local edit: the row whole, with the version last received.
   edit(table: string, id: string, values: Row): void {
     const prev = this.rows.get(id);
+    const open = this.outbox.find((o) => o.local.key[this.keyCol] === id);
+    const base = open ? open.base : prev?.version ? prev.row : undefined;
     this.rows.set(id, { row: values, version: prev?.version ?? "", table });
     this.seq++;
     const local: Local = { table, key: { [this.keyCol]: id }, values, version: prev?.version ?? "", rev: String(this.seq) };
     this.outbox = this.outbox.filter((o) => o.local.key[this.keyCol] !== id);
-    this.outbox.push({ seq: this.seq, local });
+    this.outbox.push({ seq: this.seq, local, base });
   }
 
   async pending(_signal: AbortSignal, after: string, max: number): Promise<PendingPage> {
@@ -149,6 +155,7 @@ export class DeviceHost implements Host {
       const id = o.sent.key[this.keyCol];
       const at = this.outbox.findIndex((x) => x.local.key[this.keyCol] === id && x.local.rev === o.sent.rev);
       if (at < 0) continue; // edited again since it was sent: keep the newer edit
+      const base = this.outbox[at].base;
       this.outbox.splice(at, 1);
       switch (o.status) {
         case StatusApplied:
@@ -159,6 +166,11 @@ export class DeviceHost implements Host {
           this.rows.delete(id);
           break;
         case StatusRejected:
+          // The rule of the client guide: keep the refused values where the
+          // user can see them (here, in settled), put the last received row
+          // back, and delete a row the server never acknowledged.
+          if (base) this.rows.set(id, { row: base, version: this.rows.get(id)?.version ?? "", table: o.sent.table });
+          else this.rows.delete(id);
           break;
       }
     }

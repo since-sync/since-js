@@ -62,6 +62,23 @@ await db.execute("UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?", [tit
   NULL changes nothing the trigger can see, so to send a NULL on purpose,
   set a value first. Keep app-only data in your own tables,
   joined by key.
+- **Storage classes.** The server's JSON does not name a column's database
+  type, so the SDK goes by the value: `true` and `false` are stored as the
+  INTEGERs 1 and 0; a whole number in the 64-bit range (`smallint`,
+  `integer`, `bigint`, and a `double precision` that happens to be whole,
+  which the server writes as `5`) is an INTEGER, so `typeof(col)` is
+  `integer` and `CAST(col AS TEXT)` gives `2147483647`, never
+  `2147483647.0`; a number with a fraction or an exponent that a double
+  holds exactly is REAL; a number a double cannot hold (a `numeric` with a
+  scale such as `1.50`, an integer past 64 bits) is TEXT, digit for digit.
+  Integers beyond 2^53 are stored exactly (the SDK binds them as text
+  through `CAST(? AS INTEGER)`, so no driver rounds them) and sent back
+  with every digit. Reading them is the app's side: better-sqlite3 returns
+  a JavaScript number unless you call `.safeIntegers()`, and expo-sqlite
+  and op-sqlite always return a number, which rounds past 2^53, so select
+  `CAST(col AS TEXT)` for such a column. A file written by an earlier
+  version, which stored whole numbers as REAL, is repaired once when it is
+  opened.
 - **Keys are stored as text.** Key columns hold the server's canonical key
   text, so your plain SQL must match and write keys as text (`WHERE id =
   '42'`, not `WHERE id = 42`); a numeric key you insert as a number is not
@@ -77,7 +94,7 @@ await db.execute("UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?", [tit
   delete column); it cancels an insert not yet pushed.
 - **What the SDK keeps.** `since_state` (cursor, staging, resync flag),
   `since_staging`, `since_versions`, `since_marks`, `since_missing`, `since_tables`,
-  `since_columns`, and `since_rejected`: refused and conflicting edits, with
+  `since_columns`, `since_meta` (the version of these tables), and `since_rejected`: refused and conflicting edits, with
   your values and the server's row, for the app to show.
 - **`tables-changed`** names the tables a pull or a push result wrote, for
   live queries.

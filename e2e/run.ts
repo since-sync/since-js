@@ -713,7 +713,8 @@ async function main(): Promise<void> {
         const w = want(c);
         if (got[c.name].t !== w) bad.push(`${label} ${c.name}: device holds ${JSON.stringify(got[c.name].t)} (${got[c.name].ty}), wire form is ${JSON.stringify(w)}`);
         if (c.int && w !== null) {
-          const cls = Number.isSafeInteger(Number(w)) ? "integer" : "text";
+          // Whole numbers and booleans are INTEGER over the whole 64-bit range, beyond 2^53 too.
+          const cls = "integer";
           if (got[c.name].ty !== cls) classes.push(`${label} ${c.name}: wire form ${w}, SQLite holds it as ${got[c.name].ty}, want ${cls}`);
         }
       }

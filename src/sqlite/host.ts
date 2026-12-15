@@ -29,6 +29,18 @@
 //   - since_tables, since_columns: the tables and columns seen from the
 //     server, with each column's wire type, so values read back exactly as
 //     they arrived (1.50 stays 1.50, true stays true).
+//   - since_meta: the version of the SDK's own tables (see SCHEMA_VERSION).
+//
+// Storage classes. The server's JSON does not name a column's database type,
+// so the host works from the kind of value and the wire type it records for
+// the column (the first value that was not null): booleans and whole numbers
+// are stored as SQLite INTEGER (booleans as 1 and 0), other numbers a double
+// holds as REAL, and everything exact that a double cannot hold (decimals
+// with a scale, integers past the 64-bit range, NaN) as text. Integers are
+// bound as text through CAST(? AS INTEGER), which every driver does the same
+// way and which keeps all 64 bits; no driver has to bind a JavaScript number
+// as an integer, which better-sqlite3 never does (it binds every number as
+// REAL).
 
 import {
   EventTablesChanged,
@@ -125,15 +137,62 @@ function wireOf(v: Value): Wire {
   return "json";
 }
 
-// toSql turns a wire value into what is stored.
-function toSql(v: Value): SqlParam {
-  if (v === null || v === undefined) return null;
-  if (typeof v === "boolean") return v ? 1 : 0;
-  if (typeof v === "number") return v;
-  if (typeof v === "bigint") return v.toString();
-  if (typeof v === "string") return v;
-  // A number kept exact (stored as its text) or a nested value (as JSON).
-  return JSON.stringify(v);
+// The 64-bit range SQLite's INTEGER holds.
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+// An integer written the way JSON writes one (no plus sign, no leading zero,
+// and no "-0", which an integer cannot keep).
+const INT_TEXT = /^(0|-?[1-9]\d*)$/;
+
+// intText returns the digits when text is an integer inside the 64-bit range.
+function intText(text: string): string | null {
+  if (!INT_TEXT.test(text)) return null;
+  const n = BigInt(text);
+  return n >= INT64_MIN && n <= INT64_MAX ? text : null;
+}
+
+// A value ready to bind: the SQL for its placeholder and the parameter.
+interface Bound {
+  marker: string;
+  param: SqlParam;
+}
+
+const INT = "CAST(? AS INTEGER)";
+const REAL = "CAST(? AS REAL)";
+
+// toSql turns a wire value into what is stored, by the column's wire type.
+//   - boolean: INTEGER 1 or 0.
+//   - an integer in the 64-bit range (a JavaScript integer that is safe, a
+//     bigint, or an exact number text): INTEGER, exactly. This holds integer
+//     columns of every size and also a double that happens to be whole
+//     (the server prints 5.0 as 5, so the two cannot be told apart).
+//   - any other number a double holds: REAL.
+//   - a number text a double cannot hold (1.50, an integer past 64 bits,
+//     1e+25): its text, exactly as it arrived.
+//   - strings as they are; nested values as JSON.
+function toSql(v: Value, wire: Wire): Bound {
+  if (v === null || v === undefined) return { marker: "?", param: null };
+  if (typeof v === "boolean") return { marker: INT, param: v ? "1" : "0" };
+  if (typeof v === "number") {
+    if (Number.isSafeInteger(v)) return { marker: INT, param: String(v) };
+    return { marker: Number.isNaN(v) ? "?" : REAL, param: v };
+  }
+  if (typeof v === "bigint") {
+    const d = intText(v.toString());
+    return d === null ? { marker: "?", param: v.toString() } : { marker: INT, param: d };
+  }
+  if (typeof v === "string") {
+    // A runtime without JSON.rawJSON hands an exact number over as its text.
+    const d = wire === "number" ? intText(v) : null;
+    return d === null ? { marker: "?", param: v } : { marker: INT, param: d };
+  }
+  // A number kept exact (JSON.rawJSON) or a nested value (as JSON).
+  const text = JSON.stringify(v);
+  if (J.isRawJSON?.(v)) {
+    const d = intText(text);
+    if (d !== null) return { marker: INT, param: d };
+  }
+  return { marker: "?", param: text };
 }
 
 // fromSql turns a stored value back into the wire value, by the column's
@@ -184,7 +243,15 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS since_rejected (tbl TEXT NOT NULL, key TEXT NOT NULL, rev TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', row_values TEXT, server_row TEXT, at INTEGER NOT NULL, PRIMARY KEY (tbl, key, rev))`,
   `CREATE TABLE IF NOT EXISTS since_tables (name TEXT PRIMARY KEY, ord INTEGER NOT NULL, key_cols TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS since_columns (tbl TEXT NOT NULL, col TEXT NOT NULL, wire TEXT NOT NULL DEFAULT '', PRIMARY KEY (tbl, col)) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS since_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`,
 ];
+
+// The version of what the host keeps in the file. A file with a lower number
+// is brought up to date once, when it is opened.
+//   1 (no record): whole numbers and booleans were stored as REAL.
+//   2: whole numbers and booleans are INTEGER; the repair below converts the
+//      rows stored by version 1.
+export const SCHEMA_VERSION = 2;
 
 // AdoptError is the refusal to use an existing table.
 export class AdoptError extends Error {
@@ -239,8 +306,34 @@ export class SqliteHost {
         await this.register(tx, name, pk.sort(), i);
       }
       await this.reload(tx);
+      await this.upgrade(tx);
       for (const t of this.tables.values()) await this.ensureTriggers(tx, t, false);
     });
+  }
+
+  // upgrade brings a file written by an earlier version up to date, once.
+  // Version 1 stored whole numbers and booleans as REAL (better-sqlite3 binds
+  // every JavaScript number as REAL). In each column recorded as a number or
+  // a boolean, a REAL with no fraction inside the range a double holds
+  // exactly becomes INTEGER. Capture is off while it runs, so no row turns
+  // into a local edit. A repeat finds nothing to convert.
+  private async upgrade(r: SqlRunner): Promise<void> {
+    const have = await r.query("SELECT value FROM since_meta WHERE name = 'schema'");
+    if (have.length > 0 && num(have[0].value) >= SCHEMA_VERSION) return;
+    await r.exec("UPDATE since_state SET suppress = 1 WHERE id = 1");
+    for (const t of this.tables.values()) {
+      if (t.columns.size === 0) continue;
+      for (const w of t.wires.values()) {
+        const c = t.columns.get(lower(w.name));
+        if (!c || c.generated || (w.wire !== "number" && w.wire !== "bool")) continue;
+        const col = q(c.name);
+        await r.exec(
+          `UPDATE ${q(t.name)} SET ${col} = CAST(${col} AS INTEGER) WHERE typeof(${col}) = 'real' AND ${col} = CAST(${col} AS INTEGER) AND abs(${col}) <= 9007199254740991`,
+        );
+      }
+    }
+    await r.exec("UPDATE since_state SET suppress = 0 WHERE id = 1");
+    await r.exec("INSERT INTO since_meta (name, value) VALUES ('schema', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", [String(SCHEMA_VERSION)]);
   }
 
   // reload reads the registry and the tables' shapes, and checks them.
@@ -551,16 +644,19 @@ export class SqliteHost {
     const keyLower = new Set(t.key.map(lower));
     const cols = t.key.map((k) => colName(t.columns, k));
     const vals: SqlParam[] = this.keyWhere(t, key).params;
+    const marks: string[] = t.key.map(() => "?");
     for (const [k, v] of Object.entries(row)) {
       const c = t.columns.get(lower(k));
       if (!c || c.generated || keyLower.has(lower(k))) continue;
       cols.push(c.name);
-      vals.push(toSql(v));
+      const b = toSql(v, t.wires.get(lower(k))?.wire ?? "");
+      marks.push(b.marker);
+      vals.push(b.param);
     }
     const rest = cols.slice(t.key.length);
     const conflict = rest.length === 0 ? "DO NOTHING" : "DO UPDATE SET " + rest.map((c) => `${q(c)} = excluded.${q(c)}`).join(", ");
     await r.exec(
-      `INSERT INTO ${q(t.name)} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ON CONFLICT (${t.key.map((k) => q(colName(t.columns, k))).join(", ")}) ${conflict}`,
+      `INSERT INTO ${q(t.name)} (${cols.map(q).join(", ")}) VALUES (${marks.join(", ")}) ON CONFLICT (${t.key.map((k) => q(colName(t.columns, k))).join(", ")}) ${conflict}`,
       vals,
     );
     // The row now carries these columns, so they are no longer missing.
@@ -635,7 +731,13 @@ export class SqliteHost {
   private async readLocal(r: SqlRunner, t: Table, k: string, rev: string): Promise<Local | undefined> {
     const key = JSON.parse(k) as Key;
     const w = this.keyWhere(t, key);
-    const rows = await r.query(`SELECT * FROM ${q(t.name)} WHERE ${w.sql}`, w.params);
+    // An integer comes back as its digits, so the push sends all of them on
+    // drivers that read integers as JavaScript numbers (expo-sqlite,
+    // op-sqlite), which hold 53 bits.
+    const select = [...t.columns.values()]
+      .map((c) => (t.wires.get(lower(c.name))?.wire === "number" ? `CASE WHEN typeof(${q(c.name)}) = 'integer' THEN CAST(${q(c.name)} AS TEXT) ELSE ${q(c.name)} END AS ${q(c.name)}` : q(c.name)))
+      .join(", ");
+    const rows = await r.query(`SELECT ${select} FROM ${q(t.name)} WHERE ${w.sql}`, w.params);
     if (rows.length === 0) return undefined;
     const keyLower = new Set(t.key.map(lower));
     // Columns the server never sent (an adopted table's own columns) stay
