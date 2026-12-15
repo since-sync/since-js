@@ -38,7 +38,7 @@ import {
   type State,
 } from "./host.js";
 import { Backoff, CycleEndedError } from "./retry.js";
-import { HttpError, Transport, TransportError, encodePush, type PullPage, type PushAnswer } from "./transport.js";
+import { HttpError, TokenMissingError, Transport, TransportError, encodePush, type PullPage, type PushAnswer } from "./transport.js";
 
 // Thrown once the server refused this client as a replicating child of a
 // replicating parent, and by every sync after it until the process restarts.
@@ -48,6 +48,37 @@ export class TierRefusedError extends CycleEndedError {
     super("sync cycle ended: refused at this replication tier");
     this.name = "TierRefusedError";
   }
+}
+
+// Thrown when the cycle ended because of the token: the token function
+// returned nothing, or the server refused the token (401) even after a fresh
+// one was asked for. The message says what to check. It is a CycleEndedError,
+// and an auth-failed event was sent before it.
+export class AuthFailedError extends CycleEndedError {
+  // "no-token" when the token function returned nothing; otherwise the
+  // server's error code (empty when the answer had none).
+  readonly code: string;
+  // The server's detail (empty when the answer had none).
+  readonly detail: string;
+
+  constructor(message: string, code: string, detail: string) {
+    super(message);
+    this.name = "AuthFailedError";
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+// The code an auth-failed event carries when the token function gave no token.
+export const AuthNoToken = "no-token";
+
+// The text for a 401 that a fresh token did not fix.
+function refusedMessage(err: HttpError): string {
+  let m = "the server refused the token (HTTP 401";
+  if (err.code !== "") m += ", " + err.code;
+  m += ")";
+  if (err.detail !== "") m += ": " + err.detail;
+  return m + ". Check the token's signing key, issuer, audience and expiry";
 }
 
 // How many 409 answers in a row one cycle follows before it gives up with an
@@ -328,10 +359,17 @@ export class Client {
   // cycle with a report, and returns what to throw. 409 is passed through for
   // the resync flow.
   private endOnHttp(err: unknown): unknown {
+    if (err instanceof TokenMissingError) {
+      const e = new AuthFailedError(err.message, AuthNoToken, err.message);
+      this.host.event({ kind: EventAuthFailed, code: AuthNoToken, detail: err.message, error: e });
+      return e;
+    }
     if (!(err instanceof HttpError)) return err;
     if (err.status === 409) return err;
     if (err.status === 401) {
-      this.host.event({ kind: EventAuthFailed, detail: err.detail });
+      const e = new AuthFailedError(refusedMessage(err), err.code, err.detail);
+      this.host.event({ kind: EventAuthFailed, code: err.code, detail: err.detail, error: e });
+      return e;
     } else if (err.status === 403 && err.detail === "replication-tier") {
       this.tierRefused = true;
       this.host.event({ kind: EventTierRefused, detail: err.detail });

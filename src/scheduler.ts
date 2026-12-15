@@ -501,10 +501,10 @@ export class SinceClient {
   // way to the app, so a failure that ends a cycle is kept for lastError.
   private emit(e: SyncEvent): void {
     switch (e.kind) {
-      case EventAuthFailed:
       case EventTierRefused:
         this.cycleFailure = { kind: e.kind, detail: e.detail };
         break;
+      case EventAuthFailed:
       case EventApplyFailed:
       case EventError:
         this.cycleFailure = { kind: e.kind, detail: e.detail, error: e.error };
