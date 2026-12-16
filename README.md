@@ -165,7 +165,8 @@ them, any hook in `host` overrides the SQLite host's (for example to wrap
    never push anything yourself.
 3. **Call `notifyChanged()` after you save a local edit.** It returns at
    once and never throws. The push goes out about two seconds later (edits in
-   a burst share one push). If the device is offline, on a metered network,
+   a burst share one push, and an app that writes steadily still pushes at
+   least every four seconds). If the device is offline, on a metered network,
    low on battery or in the middle of a sync, the SDK remembers that a push is
    owed and sends it with the next sync: when the network comes back, the app
    returns to the foreground, the next interval check, or the end of the

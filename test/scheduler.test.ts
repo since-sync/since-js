@@ -229,6 +229,26 @@ test("notifyChanged debounces and pushes", async () => {
   c.stop();
 });
 
+test("steady edits do not put the push off for ever", async () => {
+  const w = new World();
+  const c = w.client();
+  await w.time.advance(0);
+  w.requests = [];
+  // An edit every 500 ms: each one restarts the 2 s wait, but the push goes
+  // out no later than 4 s after the first edit it carries.
+  for (let i = 0; i < 7; i++) {
+    w.pendingRows = [row("a")];
+    c.notifyChanged();
+    await w.time.advance(500);
+  }
+  assert.equal(w.count("/sync/push"), 0, "3.5 s after the first edit: still waiting");
+  w.pendingRows = [row("a")];
+  c.notifyChanged();
+  await w.time.advance(500);
+  assert.equal(w.count("/sync/push"), 1, "4 s after the first edit the push has gone out");
+  c.stop();
+});
+
 test("reconnect runs a cycle but waits for not-before", async () => {
   const w = new World();
   // The first check answers 503 with Retry-After 30 seconds.

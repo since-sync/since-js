@@ -52,6 +52,7 @@ export interface SchedulerOptions {
   // default 10.
   intervalSeconds?: number;
   // How long notifyChanged waits for more edits before pushing; default 2000.
+  // A push never waits longer than twice this after its first edit.
   debounceMillis?: number;
   // Sync on a metered network too; default false.
   syncOnMetered?: boolean;
@@ -161,6 +162,8 @@ export class SinceClient {
 
   private intervalTimer: unknown;
   private debounceTimer: unknown;
+  // When the first edit of the push now waiting was reported.
+  private debounceFirst: number | undefined;
   private notBeforeTimer: unknown;
   private cycleCtl: AbortController | undefined;
   private readonly unsubscribe: (() => void)[] = [];
@@ -282,17 +285,24 @@ export class SinceClient {
   }
 
   // Call this after saving local edits. It returns at once and never
-  // throws. The push runs after debounceMillis with no further call; if it
-  // cannot run then (offline, metered, low battery, a cycle running), the
-  // push is owed and runs with the next cycle.
+  // throws. The push runs after debounceMillis with no further call, and
+  // never later than twice debounceMillis after the first edit it carries:
+  // an app that writes steadily (a row every second) would otherwise restart
+  // the wait with each write and push only with the interval check. If the
+  // push cannot run then (offline, metered, low battery, a cycle running),
+  // it is owed and runs with the next cycle.
   notifyChanged(): void {
     try {
       if (this.stopped || !this.autoSync) return;
+      const now = this.clock.now();
+      if (this.debounceTimer === undefined || this.debounceFirst === undefined) this.debounceFirst = now;
+      const wait = Math.max(0, Math.min(this.debounceMs, this.debounceFirst + 2 * this.debounceMs - now));
       if (this.debounceTimer !== undefined) this.timers.clearTimeout(this.debounceTimer);
       this.debounceTimer = this.timers.setTimeout(() => {
         this.debounceTimer = undefined;
+        this.debounceFirst = undefined;
         this.request("changed", true);
-      }, this.debounceMs);
+      }, wait);
     } catch {
       // A failure here must not reach the app's edit path; owe the push.
       this.owedPush = true;
