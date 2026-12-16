@@ -68,11 +68,26 @@ function newId(): string {
 }
 
 // One database and one client for the life of the app (not per render).
-let started: Promise<{ db: SQLite.SQLiteDatabase; since: SinceClient }> | undefined;
-let onEvent: (e: SyncEvent) => void = () => undefined;
+// They are kept on globalThis, not in a variable of this file: when you save
+// this file in development, Fast Refresh runs the file again and its
+// variables start empty, while the client made before is still alive. A
+// second client on the same database would push every change a second time.
+type Started = Promise<{ db: SQLite.SQLiteDatabase; since: SinceClient }>;
+type Shared = { started?: Started; onEvent: (e: SyncEvent) => void; url: string; token: string };
+const app = globalThis as { sinceTodo?: Shared };
+app.sinceTodo ??= { onEvent: () => undefined, url: SERVER_URL, token: TOKEN };
+const shared = app.sinceTodo;
+// A token pasted above reaches the running client at its next request. A
+// new address needs a new client: the old one is stopped first.
+shared.token = TOKEN;
+if (shared.url !== SERVER_URL) {
+  void shared.started?.then((s) => s.since.stop());
+  shared.started = undefined;
+  shared.url = SERVER_URL;
+}
 
 function start() {
-  started ??= (async () => {
+  shared.started ??= (async () => {
     // enableChangeListener is what lets the SDK notice the app's own writes
     // and push them: the SDK's triggers record each write, and the change
     // listener starts the push. The app never calls notifyChanged().
@@ -81,14 +96,14 @@ function start() {
       baseUrl: SERVER_URL,
       // The driver is given the listener function, so a write starts a push.
       db: expoSqliteDriver(db, { addDatabaseChangeListener: SQLite.addDatabaseChangeListener }),
-      token: () => TOKEN,
+      token: () => shared.token,
       connectivity: new ReactNativeConnectivity(NetInfo, AppState),
-      onEvent: (e) => onEvent(e),
+      onEvent: (e) => shared.onEvent(e),
     });
     await since.ready;
     return { db, since };
   })();
-  return started;
+  return shared.started;
 }
 
 export default function App() {
@@ -113,7 +128,7 @@ export default function App() {
 
   useEffect(() => {
     let alive = true;
-    onEvent = (e) => {
+    shared.onEvent = (e) => {
       if (!alive) return;
       switch (e.kind) {
         case "connectivity-changed":
@@ -172,7 +187,7 @@ export default function App() {
     );
     return () => {
       alive = false;
-      onEvent = () => undefined;
+      shared.onEvent = () => undefined;
     };
   }, [load]);
 

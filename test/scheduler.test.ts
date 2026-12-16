@@ -377,6 +377,23 @@ test("syncOnce runs a full cycle and honours the deadline", async () => {
   c.stop();
 });
 
+test("two syncOnce calls at once run one after the other, not side by side", async () => {
+  const w = new World();
+  const c = w.client({ autoSync: false });
+  w.pendingRows = [row("a")];
+  let release: () => void = () => undefined;
+  w.hold = new Promise<void>((r) => (release = r));
+  const first = c.syncOnce();
+  const second = c.syncOnce();
+  await w.time.advance(0);
+  assert.equal(w.requests.length, 1, "the second cycle waits; it sends nothing while the first is running");
+  w.hold = undefined;
+  release();
+  await first;
+  await second;
+  c.stop();
+});
+
 // ---- token problems ------------------------------------------------------
 
 // A world whose token function gives the next value from a list, then "t".
