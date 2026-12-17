@@ -9,7 +9,7 @@ position is no longer usable) are the SDK's.
 
 **How this was built.** Since was designed and directed by one engineer with ten years of building and researching offline sync systems. Most of the code was written by AI agents under that direction. Every decision was made by a human, and every change had to pass the test suites before it was kept (the server repository's [beta notes](https://github.com/since-sync/since/blob/main/docs/beta-notes.md) describe them). Contributions are welcome from people and from AI agents alike, on the same terms: the tests pass, and a named person answers for the change.
 
-The [client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md) in the server repository explains how to use it and what to
+The step-by-step [guide](https://since-sync.github.io/since/) and the [client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md) in the server repository explain how to use it and what to
 expect; [`examples/node-demo`](examples/node-demo) is a runnable two-device demo.
 The package is not published to npm yet (`private` in `package.json`). This
 repository root is the package: clone it
