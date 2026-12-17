@@ -1,0 +1,19 @@
+# @since-sync/client
+
+> The TypeScript client for Since, an open-source offline-first sync server for an existing Postgres, MongoDB or SQL Server database. The client keeps the app's own SQLite file current on React Native, Expo and Node.
+
+You open a SQLite database, construct `SinceClient` with the server's address and a function that returns your app's token, and then read and write your tables with plain SQL. The client saves pulled rows, notices your writes, pushes them, and handles conflicts, retries, scheduling and resync.
+
+## Start here
+- [README](https://github.com/since-sync/since-js/blob/main/README.md): install, a complete first example, options, events
+- [Guide: install](https://since-sync.github.io/since/client/install.html) and [first sync](https://since-sync.github.io/since/client/first-sync.html)
+- [Guide: writes and sync](https://since-sync.github.io/since/client/writes-and-sync.html), [events](https://since-sync.github.io/since/client/events.html), [rejected rows](https://since-sync.github.io/since/client/rejected-rows.html)
+
+## Examples
+- [Node, two devices](https://github.com/since-sync/since-js/tree/main/examples/node-demo)
+- [Expo to-do app](https://github.com/since-sync/since-js/tree/main/examples/expo-todo)
+
+## Reference
+- [Client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md): what a client must do, and the wire rules
+- [Server repository](https://github.com/since-sync/since) and its [guide](https://since-sync.github.io/since/)
+- [End-to-end tests](https://github.com/since-sync/since-js/blob/main/e2e/README.md)

@@ -1,8 +1,24 @@
 {
   "name": "@since-sync/client",
   "version": "0.3.0-beta.1",
-  "private": true,
-  "description": "Offline sync client for Since: your Postgres or MongoDB on the server, your own SQLite on the device.",
+  "description": "Offline-first sync client for Since: your own SQLite on the device, synced with Postgres, MongoDB or SQL Server. React Native, Expo and Node.",
+  "keywords": [
+    "offline-first",
+    "local-first",
+    "sync",
+    "data-sync",
+    "sqlite",
+    "react-native",
+    "expo",
+    "postgres",
+    "mongodb",
+    "sql-server",
+    "mobile"
+  ],
+  "homepage": "https://since-sync.github.io/since/",
+  "bugs": {
+    "url": "https://github.com/since-sync/since-js/issues"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -17,14 +33,17 @@
   "react-native": "./dist/index.js",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc",
     "test": "tsc -p tsconfig.test.json && node --test build-test/test/*.test.js",
     "e2e": "tsc -p e2e/tsconfig.json && node build-test/e2e/run.js",
-    "e2e:all": "node e2e/all.mjs"
+    "e2e:all": "node e2e/all.mjs",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
@@ -37,7 +56,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/since-sync/since-js"
+    "url": "git+https://github.com/since-sync/since-js.git"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  }
 }

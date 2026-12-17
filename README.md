@@ -1,6 +1,7 @@
 # @since-sync/client
 
-The Since sync client for React Native and the web. The SDK owns the network
+The offline-first sync client for [Since](https://github.com/since-sync/since), for React Native, Expo
+and Node. The SDK owns the network
 and, by default, the bookkeeping in your SQLite file: you open the database,
 construct the client, and read and write your tables with plain SQL. Saving
 pulled rows, noticing your writes, pushing them, conflicts, retries,
