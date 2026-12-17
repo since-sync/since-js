@@ -1,9 +1,9 @@
-# Automatic runs are switched off for now (manual runs only). To turn them back on,
-# replace the `on:` block below with:  on: { push: { branches: [main] }, pull_request: {} }
 name: ci
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
 
 jobs:
   test:
@@ -33,43 +33,23 @@ jobs:
         ports: ["5432:5432"]
     env:
       SERVER_REF: main
-      SINCE_SERVER_TOKEN: ${{ secrets.SINCE_SERVER_TOKEN }}
     steps:
-      # The server repository is private. Without the secret the clone cannot
-      # work, so the job says so and skips its other steps instead of failing.
-      - name: Check for the server repository token
-        id: gate
-        run: |
-          if [ -n "$SINCE_SERVER_TOKEN" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=End-to-end run skipped::The secret SINCE_SERVER_TOKEN is not set, so the private server repository cannot be cloned and the end-to-end test did not run. See CONTRIBUTING.md."
-            echo "### End-to-end test skipped (secret SINCE_SERVER_TOKEN is not set)" >> "$GITHUB_STEP_SUMMARY"
-          fi
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.run == 'true'
       - uses: actions/setup-node@v4
-        if: steps.gate.outputs.run == 'true'
         with:
           node-version: 22
           cache: npm
       - uses: actions/setup-go@v5
-        if: steps.gate.outputs.run == 'true'
         with:
           go-version: "1.24"
-      - name: Build the server at the pinned ref
-        if: steps.gate.outputs.run == 'true'
+      - name: Build the server from its main branch
         run: |
-          git clone --depth 1 --branch "$SERVER_REF" "https://x-access-token:${SINCE_SERVER_TOKEN}@github.com/since-sync/since" /tmp/since-src
+          git clone --depth 1 --branch "$SERVER_REF" https://github.com/since-sync/since /tmp/since-src
           cd /tmp/since-src && CGO_ENABLED=1 go build -o /tmp/since ./cmd/since
       - name: Turn on logical replication
-        if: steps.gate.outputs.run == 'true'
         run: |
           docker exec "$(docker ps -q --filter ancestor=postgres:16)" bash -c "echo 'wal_level = logical' >> /var/lib/postgresql/data/postgresql.conf"
           docker restart "$(docker ps -q --filter ancestor=postgres:16)"
           for i in $(seq 1 30); do pg_isready -h localhost -U postgres && break; sleep 1; done
       - run: npm ci
-        if: steps.gate.outputs.run == 'true'
       - run: E2E_ALLOW_DROP=1 PGPORT=5432 PGHOST=localhost SINCE_BIN=/tmp/since PGPASSWORD=postgres npm run e2e
-        if: steps.gate.outputs.run == 'true'
