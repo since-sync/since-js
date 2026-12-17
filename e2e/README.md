@@ -124,9 +124,8 @@ built in 15 seconds, the three databases were healthy in 16 seconds, and the
 suites took 78 seconds on PostgreSQL, 60 on MongoDB and 68 on SQL Server. The
 first run is longer: it downloads the images and the Go modules.
 
-**Which server.** The suite builds the server from `SINCE_SRC`. Until the
-server's beta is merged to `main`, that checkout must be on the branch
-`feature/sqlserver`.
+**Which server.** The suite builds the server from `SINCE_SRC`, a checkout
+of the server repository's `main` branch.
 
 **What it leaves behind.** `e2e/.bin/` (the server binary and the three logs,
 ignored by git), three running containers (project `since-e2e`, whatever

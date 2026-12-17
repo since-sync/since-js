@@ -613,7 +613,7 @@ export class Client {
 
   // ---- resync (resync.go) ---------------------------------------------------
 
-  // Runs the 409 flow of design section 1.5, starting from the 409 answer he:
+  // Runs the 409 flow of design section 1.5, starting from the 409 answer:
   //
   //  1. one resync-required event with the reason;
   //  2. push everything pending (the device contract's order): edits made
@@ -659,5 +659,6 @@ function errorText(err: unknown): string {
   return err === undefined ? "" : String(err);
 }
 
-// TODO(sdk-ts): tests. Port internal/client/cycle_test.go and retry_test.go.
-// The conformance fixtures run from test/conformance.test.ts.
+// Tests: the conformance fixtures shared with the server's Go client run from
+// test/conformance.test.ts. The Go client's own unit tests for the cycle and
+// the retry rules have no TypeScript counterpart yet.

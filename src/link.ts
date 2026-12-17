@@ -9,7 +9,7 @@
 export interface Advert {
   /** Protocol version of the announcement. */
   version: number;
-  /** 8 bytes: who may talk to whom. See matchTag in the link package. */
+  /** 8 bytes: who may talk to whom. See matchTag in @since-sync/carrier-sdk. */
   tag: Uint8Array;
   /** 16 random bytes, new each time the link starts. Never a device id. */
   peer: Uint8Array;

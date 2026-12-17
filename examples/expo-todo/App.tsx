@@ -2,7 +2,7 @@
 // reads the local SQLite table, add, toggle done, pull to refresh, and a
 // status line.
 //
-// SETTINGS: change these three lines (see the guide page expo-phone.md).
+// SETTINGS: change these three lines (see the guide page site/examples/expo-phone.md in the server repository).
 
 // The server. On the iOS simulator this can be http://localhost:8080 (the
 // simulator shares the Mac's network). A real phone cannot reach the Mac

@@ -3,13 +3,17 @@
 The Since sync client for React Native and the web. The SDK owns the network
 and, by default, the bookkeeping in your SQLite file: you open the database,
 construct the client, and read and write your tables with plain SQL. Saving
-pulled rows, noticing your writes, pushing them, conflicts, resync, retries
-and scheduling are the SDK's.
+pulled rows, noticing your writes, pushing them, conflicts, retries,
+scheduling and resync (starting over when the server says the device's
+position is no longer usable) are the SDK's.
 
-The [client guide](https://github.com/since-sync/since/blob/feature/sqlserver/docs/client-guide.md) in the server repository explains how to use it and what to
+**How this was built.** Since was designed and directed by one engineer with ten years of building and researching offline sync systems. Most of the code was written by AI agents under that direction. Every decision was made by a human, and every change had to pass the test suites before it was kept (the server repository's [beta notes](https://github.com/since-sync/since/blob/main/docs/beta-notes.md) describe them). Contributions are welcome from people and from AI agents alike, on the same terms: the tests pass, and a named person answers for the change.
+
+The [client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md) in the server repository explains how to use it and what to
 expect; [`examples/node-demo`](examples/node-demo) is a runnable two-device demo.
 The package is not published to npm yet (`private` in `package.json`). This
-repository root is the package: build it here with `npm install && npm run build`
+repository root is the package: clone it
+(`git clone https://github.com/since-sync/since-js`), build it with `npm install && npm run build`
 and depend on it by path, for example `npm install /path/to/since-js`. Needs
 Node 22.6 or later.
 
@@ -44,8 +48,8 @@ await db.execute("UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?", [tit
   and ORM already use. Or pass `sqlite: { path }` and the SDK opens the file
   itself (on Node with better-sqlite3; elsewhere give `sqlite.open`), turns
   on WAL with a busy timeout, closes it on `stop()`, and hands you the handle
-  as `since.db`. Drivers were written against better-sqlite3 12, expo-sqlite
-  16 and op-sqlite 15.
+  as `since.db`. Drivers exist for better-sqlite3, expo-sqlite and
+  op-sqlite; the Expo example runs on Expo SDK 58.
 - **Tables.** One table per synced server table, named as on the server, the
   row key as primary key and one column per key the server sends. Columns
   have no declared type, so every value reads back as it arrived (`1.50`
@@ -157,7 +161,7 @@ them, any hook in `host` overrides the SQLite host's (for example to wrap
 
 1. **Save what the SDK hands you.** Implement `load` (return the stored
    cursor and flags) and `apply` (write a batch of pulled changes and the
-   cursor in one transaction). The [client guide](https://github.com/since-sync/since/blob/feature/sqlserver/docs/client-guide.md#the-four-storage-rules)
+   cursor in one transaction). The [client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md#the-four-storage-rules)
    has the four storage rules and a complete example.
 2. **Hand over what to send.** Implement `pending` (return rows edited
    locally and not yet pushed) and `settle` (record the server's answer for
@@ -263,7 +267,7 @@ you are done with the client.
 
 ## This repository
 
-The client is developed here, apart from the server at [github.com/since-sync/since](https://github.com/since-sync/since). The server's build log, design documents and wire reference live there; `llms.txt` in each repository links to the other.
+The client is developed here, apart from the server at [github.com/since-sync/since](https://github.com/since-sync/since). The server's design documents and wire reference live there.
 
 - `src/`: the client core (a port of the server repository's Go client core), the scheduler and the SQLite host with its drivers.
 - `conformance/fixtures/`: wire recordings from the Go core; `conformance/SOURCE` names the server commit they came from. The tests replay them against this client, so the two stay identical in behaviour. Re-record them in the server repository and copy them here; a changed fixture is a visible commit.

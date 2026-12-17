@@ -5,7 +5,7 @@ One screen that syncs a `tasks` table with a Since server: the list reads the lo
 How the client gets in: the package is not on npm, so `npm run link-client` builds it from this repository, packs it with `npm pack` and installs the tarball into `node_modules` here.
 Metro does not follow a symlink that leaves the project, and `npm install ../..` makes one, so the packed copy is the dependable way.
 
-Run it (the full walk-through with checks is in the guide page `expo-phone`):
+Run it (the full walk-through with checks is in the server repository's guide, `site/examples/expo-phone.md`):
 
 ```sh
 npm install
