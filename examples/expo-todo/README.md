@@ -2,7 +2,7 @@
 
 One screen that syncs a `tasks` table with a Since server: the list reads the local SQLite table, you can add a task and toggle it, pull down to sync, and a status line shows online or offline, syncing or synced, progress, the last error and any refused row.
 
-How the client gets in: the package is not on npm, so `npm run link-client` builds it from this repository, packs it with `npm pack` and installs the tarball into `node_modules` here.
+How the client gets in: this example uses the SDK from this repository, not the copy on npm, so that it always matches the code beside it. `npm run link-client` builds it, packs it with `npm pack` and installs the tarball into `node_modules` here.
 Metro does not follow a symlink that leaves the project, and `npm install ../..` makes one, so the packed copy is the dependable way.
 
 Run it (the full walk-through with checks is in the server repository's guide, `site/examples/expo-phone.md`):

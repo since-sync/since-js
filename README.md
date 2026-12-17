@@ -12,11 +12,16 @@ position is no longer usable) are the SDK's.
 
 The step-by-step [guide](https://since-sync.github.io/since/) and the [client guide](https://github.com/since-sync/since/blob/main/docs/client-guide.md) in the server repository explain how to use it and what to
 expect; [`examples/node-demo`](examples/node-demo) is a runnable two-device demo.
-The package is not published to npm yet (`private` in `package.json`). This
-repository root is the package: clone it
-(`git clone https://github.com/since-sync/since-js`), build it with `npm install && npm run build`
-and depend on it by path, for example `npm install /path/to/since-js`. Needs
-Node 22.6 or later.
+Install it with a SQLite driver for your platform:
+
+```sh
+npm install @since-sync/client better-sqlite3      # Node
+npm install @since-sync/client expo-sqlite         # Expo
+npm install @since-sync/client @op-engineering/op-sqlite   # React Native
+```
+
+Needs Node 22.6 or later for the Node path. To build from source instead, clone
+this repository and run `npm install && npm run build`.
 
 ## The SQLite path (the default)
 
